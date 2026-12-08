@@ -25,6 +25,11 @@
 - 服务入口只保留监听、静态前端与 healthz；业务路由从 T3 起按 SPEC §9.2 重建。
 - 旧实现中的密码重跑整套解压、每候选密码重跑、vault 无鉴权读明文等问题不再复用（见 ADR 0001、SPEC §15）。
 
+## 测试夹具
+
+- `server/internal/engine/testdata` 中的 `rar5.rar`、`comp.rar` 来自 libarchive 测试集（BSD-2-Clause）。
+- `rar3-old.*`、`rar3-vols.part*.rar`、`rar3-comment-psw.rar`、`rar5-hpsw.rar` 来自 markokr/rarfile 测试文件（ISC）。
+
 ## 许可证边界
 
 100zip v0.5.23 起改为 Proprietary，禁止修改、逆向与派生。本项目只使用 v0.5.20（MIT）的代码；

@@ -1,0 +1,140 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func containsArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
+}
+
+// 解压侧不能出现任何形式的 -p：裸 -p 在 7zz 里等于空密码，会跳过 stdin 提示。
+func TestSevenZipExtractNeverCarriesPasswordFlag(t *testing.T) {
+	const password = "top-secret"
+	args := sevenZipExtractArgs(ExtractRequest{
+		Archive:  "/data/a.7z",
+		Dest:     "/data/out",
+		Password: password,
+		Entries:  []string{"dir/file.txt"},
+	})
+	for _, a := range args {
+		if a == "-p" || strings.HasPrefix(a, "-p") {
+			t.Fatalf("extract must not carry -p: %v", args)
+		}
+		if strings.Contains(a, password) {
+			t.Fatalf("password appears in argv: %q", a)
+		}
+	}
+	if containsArg(args, "-aos") || containsArg(args, "-aot") {
+		t.Fatalf("overwrite mode must be -aou: %v", args)
+	}
+	if !containsArg(args, "-aou") || !containsArg(args, "-mmt=on") || !containsArg(args, "-bsp1") {
+		t.Fatalf("missing required flags: %v", args)
+	}
+}
+
+func TestDecompressArgsHaveNoPasswordFlag(t *testing.T) {
+	checks := map[string][]string{
+		"7z list":    sevenZipListArgs("/data/a.zip"),
+		"7z test":    sevenZipTestArgs("/data/a.zip", []string{"a.txt"}),
+		"unrar list": unrarListArgs("/data/a.rar"),
+		"unrar test": unrarTestArgs("/data/a.rar", []string{"a.txt"}),
+	}
+	for name, args := range checks {
+		for _, a := range args {
+			if a == "-p" || strings.HasPrefix(a, "-p") {
+				t.Fatalf("%s: must not carry -p: %v", name, args)
+			}
+		}
+	}
+}
+
+// unrar 列表在 MSG_ERRONLY 下没有输出，不能带 -idq。
+func TestUnrarListKeepsOutput(t *testing.T) {
+	args := unrarListArgs("/data/a.rar")
+	if containsArg(args, "-idq") {
+		t.Fatalf("unrar list must not suppress output: %v", args)
+	}
+	if len(args) != 2 || args[0] != "lb" || args[1] != "/data/a.rar" {
+		t.Fatalf("unexpected unrar list args: %v", args)
+	}
+}
+
+func TestUnrarDestHasTrailingSeparator(t *testing.T) {
+	args := unrarExtractArgs(ExtractRequest{
+		Archive:  "/data/a.rar",
+		Dest:     "/data/out",
+		Password: "pw",
+	})
+	last := args[len(args)-1]
+	if !strings.HasSuffix(last, string(os.PathSeparator)) && !strings.HasSuffix(last, "/") {
+		t.Fatalf("unrar dest must end with separator: %q (%v)", last, args)
+	}
+	for _, a := range args {
+		if a == "-p" || strings.HasPrefix(a, "-p") || strings.Contains(a, "pw") {
+			t.Fatalf("password must stay out of argv: %v", args)
+		}
+	}
+}
+
+func TestCompressArgs(t *testing.T) {
+	args, err := sevenZipCompressArgs(CompressRequest{
+		Sources:  []string{"a.txt"},
+		Dest:     "/data/a.7z",
+		Format:   "7z",
+		Password: "pw",
+		Level:    9,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a", "-t7z", "-mx=9", "-mhe=on", "-p"} {
+		if !containsArg(args, want) {
+			t.Fatalf("missing %q in %v", want, args)
+		}
+	}
+	for _, a := range args {
+		if strings.Contains(a, "pw") && a != "/data/a.7z" {
+			t.Fatalf("password leaked: %q", a)
+		}
+	}
+	if _, err := sevenZipCompressArgs(CompressRequest{Format: "rar"}); err == nil {
+		t.Fatal("rar write must be unsupported")
+	}
+}
+
+func TestBsdtarTarCompressFlags(t *testing.T) {
+	cases := map[string]string{
+		"tar":     "--format=pax",
+		"tar.gz":  "-z",
+		"tar.bz2": "-j",
+		"tar.xz":  "-J",
+		"tar.zst": "--zstd",
+		"tar.lz4": "--lz4",
+	}
+	for format, flag := range cases {
+		args, err := bsdtarCompressArgs(CompressRequest{
+			Sources: []string{"a.txt"},
+			Dest:    filepath.Join("/data", "a."+format),
+			Format:  format,
+			WorkDir: "/data/src",
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		if !containsArg(args, flag) {
+			t.Fatalf("%s: missing %q in %v", format, flag, args)
+		}
+		if !containsArg(args, "-C") || !containsArg(args, "/data/src") {
+			t.Fatalf("%s: missing workdir: %v", format, args)
+		}
+	}
+}
