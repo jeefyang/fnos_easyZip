@@ -493,6 +493,40 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 
 排序（#10 Q3 末尾）：每用户一条 order；queued 与 waiting_password 可拖拽、running 固定、新任务追加；密码到位回原位、重试放队首；order 随任务表持久化。
 
+### 8.3 状态迁移（事件 → 下一状态）
+
+迁移只由调度器、取消接口、补密码接口、重试接口和进程退出触发；前端不能直接改 state（§8.1）。
+
+| 当前 | 事件 | 下一状态 | 副作用 |
+| --- | --- | --- | --- |
+| queued | 获得槽位，且无需密码或密码已就绪 | running | 写 startedAt；建本 job 临时目录；解压作业 phase=extracting，压缩作业无 phase |
+| queued | 需要密码且试库全败 | waiting_password | 不占槽；保留 jobId 与 order |
+| queued | 取消 | cancelled | 写 endedAt；无临时目录可清 |
+| waiting_password | 补密码校验通过且获得槽位 | running | 清上次临时目录后从 R1 重来（§6.6）；回原 order，不插队；phase=extracting |
+| waiting_password | 取消 | cancelled | 写 endedAt；无临时目录 |
+| running | 引擎退出 0 且落位完成 | done | 写 endedAt；按 §6.9 记 warnings；phase=landed 或 deleting |
+| running | 任何失败 | failed | 写 endedAt；写 error.code；清本 job 临时目录；源保留 |
+| running | 运行中发现需要密码 | waiting_password | 释放槽位；清临时；保留 jobId 与 order；passwordTried 累加 |
+| running | 取消 | cancelling | 向进程组 SIGTERM；3 秒后 SIGKILL（§8.1） |
+| cancelling | 进程组已退出 | cancelled | 清临时；源保留；写 endedAt |
+| failed | 手动重试 | queued | 清 error/warnings/progress；复用同一 id；放该用户队首；重试前复核源组（§8.2） |
+| cancelled | 手动重试 | queued | 同上 |
+| done | — | done | 终态；删源失败走 §6.9「重试删除」，不是状态迁移 |
+
+解压 phase 子迁移与状态迁移分开记；失败时保留最后 phase 供 §8.2 判读。
+
+| phase | 事件 | 下一 phase |
+| --- | --- | --- |
+| null | 开始解压 | extracting |
+| extracting | 引擎退出 0 | extracted |
+| extracted | 开始落位 | landing |
+| landing | rename 成功 | landed |
+| landed | deleteSource=false | 结束（state=done） |
+| landed | deleteSource=true | deleting |
+| deleting | 删除结束（成功或部分失败） | 结束（state=done；失败写 warnings） |
+
+压缩作业不记 phase：state 由 queued → running → done/failed/cancelled，取消与失败按 §15 C9 只删本次 `.easyzip-part` 半成品。压缩作业在 running 中崩溃时按 §8.2 的 running 行收敛为 failed + `INTERRUPTED`，删除本次半成品，不自动重跑。
+
 ## 9. HTTP 接口契约
 
 ### 9.1 通用约定
@@ -515,24 +549,135 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | GET | /api/vault/export | － | 含 tags 与 note 的 JSON，含明文密码 | （#14⑥㉓） |
 | POST | /api/jobs/password | {jobIds[], password, save, name?} | 批量补密码；save 为真时写库 | （#14㉔） |
 | PATCH | /api/archives/encoding | 内容指纹键 + 所选编码内容指纹键 + encoding | 更新该包的编码记忆 | （#12⑮）（#12⑦） |
-| GET | /api/jobs?status=&cursor=&limit=50 | － | 当前用户的任务列表；管理员可加 scope=all | （#10 Q8 Q13） |
-| POST | /api/jobs | {kind:"extract"或"compress", …} | 新建作业。extract：paths[] 或 dir + options；compress：sources[]、format、level、password?、split?、outputDir、testAfter | （#2⑩）（#10） |
-| GET | /api/jobs/{id} | － | 任务详情（phase、warnings、已试密码数、已删清单） | （#10 Q8 Q10） |
+| GET | /api/jobs?state=&cursor=&limit=50 | － | 当前用户的任务列表；state 逗号分隔（如 queued,running），缺省全部；返回 §9.2.1 的 Job；管理员可加 scope=all | （#10 Q8 Q13） |
+| POST | /api/jobs | extract：{items[], defaults}；compress：{sources[], dest, …}；字段见 §9.2.2 | 批量建解压作业返回 {jobs[], rejected[]}；压缩返回 {job} | （#2⑩）（#10） |
+| GET | /api/jobs/{id} | － | Job 全量字段 + deleted[]（已删源清单） | （#10 Q8 Q10） |
 | POST | /api/jobs/{id}/cancel | － | 取消；queued 与 waiting_password 立即，running 走 SIGTERM → 3 秒 → SIGKILL | （#10 Q4） |
-| POST | /api/jobs/{id}/retry | － | 复用同一 id 重试；不可重试的原因返回 409 | （#10 Q12） |
-| DELETE | /api/jobs | {scope:"mine"或"all"} | 清空终态历史；all 仅管理员 | （#10 Q13） |
+| POST | /api/jobs/{id}/retry | － | 复用同一 id 重试并返回该 Job；不可重试的原因返回 409 | （#10 Q12） |
+| POST | /api/jobs/clear-finished | {scope?:"mine"} | 清空终态历史；scope=all 仅管理员 | （#10 Q13） |
+| POST | /api/jobs/reorder | {order:[jobId,…]} | 只重排本人的 queued/waiting_password；含 running/终态 id 返回 409；返回重排后的列表 | （#10 Q3）（§8.1） |
 | GET | /api/archives/entries | path、password?、encoding?、offset、limit | 条目列表，含 nameRaw 等六字段；条目序号是稳定句柄 | （#12⑮）（#10 Q9） |
 | GET | /api/archives/preview | path、entryId、password?、maxBytes | 单条目内容预览，超限截断并标记 | （#3①③） |
 | GET | /api/fs/list | path | 目录浏览，供应用内选目录 | （#19②） |
 | GET | /api/fs/scan | path | 只扫第一层压缩包并归组，返回包与卷组快照 | （#8）（#2②） |
 | GET / PUT | /api/prefs | － / {smartExtract, deleteAfter, theme, defaultDir, encoding} | 记住的开关与外观；并发不在这里 | （#6⑥）（#19④） |
 | PUT | /api/admin/concurrency | {n:1..4} | 改全局并发；仅管理员 | （#10 Q3） |
+| GET | /api/context | － | 当前 uid、isAdmin、授权目录、版本，供设置页与权限显隐 | （#5）（#17） |
 | GET | /api/diagnostics | － | 诊断包下载，含不脱敏日志 | （#14⑤）（#11） |
 | POST | /api/admin/update | multipart：binary 或 zip，可选同名 .sha256 | 热更新；仅 X-Trim-Isadmin=1 | （#17） |
 
 密码库条目字段：{id, name, password, tags[], note, createdAt, lastUsedAt, source}；name 在用户内唯一且 ≤ 64 字；条目上限 500；密码 ≤ 1024 字节，空串表示无密码；标签最多 20 个、不做层级（#14①㉗）。
 
 编码相关字段（列表与预览共用）：nameRaw、nameDisplay、encodingDetected、confidence、needsFix、encodingManual（#12⑮）。列表与预览按 §9.2 的 /api/archives/entries 与 /api/archives/preview 实现；条目序号是稳定句柄，重启或重新列表后按同一顺序重取，不缓存引擎句柄（#12⑮）。
+
+#### 9.2.1 作业对象（Job）
+
+列表与详情共用同一形状；列表给摘要（id、kind、state、phase、name、order、progress、error、warnings、createdAt、endedAt），详情给全量。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | string | 作业唯一 id，`j_` + 26 位 Crockford Base32（ULID，按时间可排）；创建后不变，重试仍是同一 id |
+| ownerUid | int | 提交者 uid，来自 socket 身份头；只读，客户端不可指定 |
+| kind | string | `extract` / `compress` |
+| state | string | 七状态之一（§8.1） |
+| phase | string\|null | 解压：`extracting` / `extracted` / `landing` / `landed` / `deleting`；压缩恒为 null；非运行态保留最后 phase 供恢复判断（§8.2） |
+| name | string | 展示名；解压为包名（剥卷与后缀，§6.2），压缩为输出文件名 |
+| source | string[] | 解压为入口卷及其余卷（按卷号排序）；压缩为来源路径数组 |
+| dest | string\|null | 解压为最终落点（落位前为 null）；压缩为输出文件完整路径 |
+| order | int | 每用户递增；queued/waiting_password 按它排序（§8.1 排序） |
+| progress | object\|null | `{percent, bytesDone, bytesTotal, speedBps, etaSec}`；仅 running 有，其余为 null |
+| currentFile | string\|null | 当前处理条目的相对路径；无可报时为 null |
+| attempts | int | 已尝试次数；手动与自动重试都 +1 |
+| error | object\|null | `{code, message, hint}`；仅 failed，code 见 §13.2 |
+| warnings | array | `[{code, message}]`；done 可带（如 `SOURCE_DELETE_INTERRUPTED`） |
+| volumes | object\|null | `{isVolume, first, total, missing[]}`；解压用，missing 是缺的卷号 |
+| passwordTried | int | 本作业已试过的密码条数；不返回明文 |
+| deleted | string[] | 仅详情返回；已删源文件绝对路径清单（§6.9） |
+| createdAt / startedAt / endedAt | ISO 8601 | startedAt 为首次离开 queued 的时间；endedAt 为进入终态的时间 |
+
+#### 9.2.2 提交契约（POST /api/jobs）
+
+**解压（批量）**
+
+```json
+{
+  "kind": "extract",
+  "items": [
+    {"path": "/vol1/照片/a.7z.001"},
+    {"path": "/vol1/电影/b.zip", "options": {"password": "x"}}
+  ],
+  "defaults": {
+    "destMode": "here",
+    "dest": null,
+    "smartExtract": true,
+    "overwrite": "rename",
+    "encoding": "auto",
+    "deleteSource": false,
+    "tryVault": true,
+    "password": null
+  }
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| items[] | 每项一个卷组入口，至少 1 项；顺序即入队顺序 |
+| items[].path | 入口卷（首卷）绝对路径；不传中间卷。服务端按 §6.2 重新归组校验，不信任前端分组 |
+| items[].options | 可选；只写该包覆盖 defaults 的键，空对象表示全继承 |
+| defaults | 「全部 N 个」作用域的值；单包时等价于该包 options |
+| defaults.destMode | `here`＝各包所在目录；`custom`＝用 dest 替换落点公式的 `<base>`（§6.6） |
+| defaults.dest | `custom` 时必填；直接替换 `<base>`，不在其下再建 `<包名>/`（§12.7） |
+| defaults.smartExtract | 默认 true；关时一律建 `<包名>/`（§6.8） |
+| defaults.overwrite | 固定 `rename`，其它值 400；目标已存在自动加序号（§4④） |
+| defaults.encoding | `auto` 或 §12.2 六档之一；手动选择即强制（§12.7） |
+| defaults.deleteSource | 默认 false；服务端按 §6.9 复核 deletable 与五项条件，不满足时照常解压并告警 |
+| defaults.tryVault | 默认 true；试库失败才转 waiting_password（§14） |
+| defaults.password | 统一密码；null 表示不预设，按 §14 的绑定 → 最近命中 → 库序尝试 |
+
+规则：
+
+- 整批一次 `checkUserACL`，覆盖全部 items 的源路径与每个 item 的最终 `<base>`；不得逐项放行（§9.3）。
+- 服务端自行归组：缺首卷、组内缺号、路径不是压缩包、不能读、目标不能写 → 该项进 `rejected[]`，其余项照常入队。
+- 已在 queued/running/waiting_password 的同组作业 → `rejected[]`，code `DUPLICATE_JOB`（§2）。
+- 每项成功入队后获得新 order，追加在该用户队尾；返回顺序与 items 一致。
+- 响应 200：`{"ok":true,"data":{"jobs":[{Job 摘要}],"rejected":[{"path","code","message"}]}}`；部分成功不报错，前端按 rejected 逐项提示。全部被拒也是 200，jobs 为空。
+
+**压缩（单作业）**
+
+```json
+{
+  "kind": "compress",
+  "sources": ["/vol1/照片", "/vol1/说明.txt"],
+  "dest": "/vol1/out/照片备份.7z",
+  "format": "7z",
+  "level": 5,
+  "password": null,
+  "splitSize": 0,
+  "method": "lzma2",
+  "solid": true,
+  "dictionary": null,
+  "testAfter": false,
+  "deleteSource": false
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| sources[] | 绝对路径，至少 1 项；文件夹递归打包。「每个来源单独打包」由前端拆成多次调用，本接口一次只建一个作业 |
+| dest | 完整输出路径，含文件名与后缀；已存在按 §4④ 加序号，不覆盖 |
+| format | §7.1 的 12 种之一 |
+| level | `-mx` 0–9；UI 三档映射到具体数值 |
+| password | 可选；走 stdin，不落日志（§14） |
+| splitSize | 字节；0 表示不分卷；仅 7z/zip，其它格式传正值返回 400 `SPLIT_UNSUPPORTED` |
+| method / solid / dictionary | 仅 7z 高级参数；其余格式忽略 |
+| testAfter | true 时压缩完成后跑 `7zz t`，占同一槽（§7.3） |
+| deleteSource | 首版固定 false；传 true 返回 400 |
+
+响应 `{"ok":true,"data":{"job":{Job}}}`；压缩作业 phase 恒为 null，半成品与取消清理按 §15 C9。
+
+**重排**：`POST /api/jobs/reorder`，body `{"order":["j_…","j_…"]}`。列出的 id 按新顺序排前，未列出的保持相对顺序排后；只能含本人 queued/waiting_password，出现 running、终态或他人 id 返回 409 `ORDER_FIXED`。成功返回 `{jobs:[…]}`。
+
+**清历史**：`POST /api/jobs/clear-finished`，body `{"scope":"mine"}` 或 `{"scope":"all"}`；只删终态记录，queued/running/waiting_password 不动；all 仅管理员（§8.2）。返回 `{"removed": n}`。
 
 ### 9.3 实现约束
 
@@ -616,6 +761,16 @@ archive-pass.json 与 archive-meta.json 已合并为一个文件（§15 C3）：
 
 四个页面：解压、压缩、队列、设置；底部四个图标 tab 常驻、当前页高亮，队列 tab 带进行中数量角标（#3⑦）。不设独立的批量页与任务页（#3②⑤）。任务一律并入队列页展示（#3⑤）。
 
+**定版 V1 的五条硬约束（#3，桌面；手机 A 同构）**
+
+1. **左箱右台**：左侧 300px 入箱常驻，右侧工作台；不把入箱折进弹层，不改成上下堆叠（V2 上箱下台不算数）。
+2. **批量与单包同屏**：同一张入箱列表，勾 1 个是单包、勾多个是批量；选项区顶部用「当前包 / 全部 N 个」切换作用范围；不设独立批量页，不弹批量向导。
+3. **预览默认折叠**：包内文件条默认收起，按钮留在条右侧（全选、反选、预览▾）；展开后才是左树右预览，不默认展开、不占首屏。
+4. **压缩两栏**：左来源列表，右「压缩文件 / 加密与分卷 / 输出」三组；不改三步向导。
+5. **任务并入队列**：不设任务页；队列页即任务页，筛选 chips 与任务卡都在这里，底部只有四个 tab。
+
+不算数：手机 B 两步流（#18）、V2「上箱下台」变体（#3）。
+
 ### 12.2 解压页（桌面）
 
 左箱右台：左侧 300px 常驻入箱，右侧工作台（#3①）。
@@ -624,7 +779,7 @@ archive-pass.json 与 archive-meta.json 已合并为一个文件（§15 C3）：
 | --- | --- | --- |
 | 入箱 | 全选、添加、清空；每包一行；分卷标「卷组 4/4」 | （#3①） |
 | 包信息头 | 格式徽章、包名、路径、卷组、大小与项数、重读、移除 | （#3①） |
-| 包内文件条 | 折叠；右侧全选、反选、预览▾；展开后左树右预览，树最高 250px 内滚动 | （#3①③） |
+| 包内文件条 | 默认折叠；右侧全选、反选、预览▾；展开后左树右预览，树最高 250px 内滚动 | （#3①③） |
 | 作用范围 | 顶部「当前包」/「全部 N 个」等宽分段，默认全部；混合态显示「混合」 | （#19①） |
 | 解压到 | 二选一「各包所在目录（默认）」/「指定目录」；选指定目录出现路径输入与「选择…」 | （#19②） |
 | 选项 | 智能解压开关、同名冲突（固定为自动加序号）、密码与密码库自动尝试、文件名编码下拉、删源开关 | （#3①）（#12⑦）（#19③④） |
