@@ -115,4 +115,171 @@ func TestIsVolumeMember(t *testing.T) {
 	if IsVolumeMember(filepath.Join(dir, "Movie.ZIP")) {
 		t.Error("zip 头是首卷，不是成员")
 	}
+	touch(t, dir, "a.zip.z01")
+	touch(t, dir, "a.zip")
+	if !IsVolumeMember(filepath.Join(dir, "a.zip.z01")) {
+		t.Error("a.zip.z01 的头卷是 a.zip 自身，应视为分卷成员")
+	}
+}
+
+func TestAnalyzeVolumesMembers(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "movie.7z.001")
+	touch(t, dir, "movie.7z.003")
+	v := AnalyzeVolumes(filepath.Join(dir, "movie.7z.001"))
+	if len(v.Members) != 2 || v.Members[0] != "movie.7z.001" || v.Members[1] != "movie.7z.003" {
+		t.Fatalf("members = %v", v.Members)
+	}
+}
+
+func TestResolveVolumeGroupZHeadFromTail(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "data.zip")
+	touch(t, dir, "data.z01")
+	touch(t, dir, "data.z02")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "data.z02"))
+	if !v.IsVolume || v.First != "data.zip" {
+		t.Fatalf("head = %+v", v)
+	}
+	if v.Total != 3 || len(v.Missing) != 0 {
+		t.Fatalf("total/missing = %d/%v", v.Total, v.Missing)
+	}
+	want := []string{"data.zip", "data.z01", "data.z02"}
+	if len(v.Members) != len(want) {
+		t.Fatalf("members = %v", v.Members)
+	}
+	for i := range want {
+		if v.Members[i] != want[i] {
+			t.Fatalf("members = %v, want %v", v.Members, want)
+		}
+	}
+}
+
+func TestResolveVolumeGroupZMissingHead(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "data.z02")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "data.z02"))
+	if !v.IsVolume || v.First != "data.zip" {
+		t.Fatalf("missing head = %+v", v)
+	}
+	if v.Total != 3 {
+		t.Fatalf("total = %d, want 3", v.Total)
+	}
+	if len(v.Missing) != 1 || v.Missing[0] != "data.z01" {
+		t.Fatalf("missing = %v", v.Missing)
+	}
+	if len(v.Members) != 1 || v.Members[0] != "data.z02" {
+		t.Fatalf("members = %v", v.Members)
+	}
+}
+
+func TestResolveVolumeGroupRarTail(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "a.rar")
+	touch(t, dir, "a.r00")
+	touch(t, dir, "a.r01")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "a.r01"))
+	if !v.IsVolume || v.First != "a.rar" {
+		t.Fatalf("rar tail = %+v", v)
+	}
+	if v.Total != 3 || len(v.Missing) != 0 || len(v.Members) != 3 {
+		t.Fatalf("rar tail counts = %+v", v)
+	}
+}
+
+func TestResolveVolumeGroupRarMissingHead(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "a.r00")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "a.r00"))
+	if !v.IsVolume || v.First != "a.rar" {
+		t.Fatalf("rar missing head = %+v", v)
+	}
+	if len(v.Members) != 1 || v.Members[0] != "a.r00" {
+		t.Fatalf("members = %v", v.Members)
+	}
+}
+
+func TestResolveVolumeGroupPartPadding(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "a.part01.rar")
+	touch(t, dir, "a.part02.rar")
+	touch(t, dir, "a.part03.rar")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "a.part02.rar"))
+	if !v.IsVolume || v.First != "a.part01.rar" {
+		t.Fatalf("part padding = %+v", v)
+	}
+	if v.Total != 3 || len(v.Missing) != 0 || len(v.Members) != 3 {
+		t.Fatalf("part counts = %+v", v)
+	}
+}
+
+func TestResolveVolumeGroupZipHeadInName(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "a.zip")
+	touch(t, dir, "a.zip.z01")
+	touch(t, dir, "a.zip.z02")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "a.zip.z02"))
+	if !v.IsVolume || v.First != "a.zip" {
+		t.Fatalf("zip-in-name head = %+v", v)
+	}
+	if v.Total != 3 || len(v.Members) != 3 {
+		t.Fatalf("zip-in-name counts = %+v", v)
+	}
+}
+
+func TestResolveVolumeGroupRarDotRarTail(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "a.rar")
+	touch(t, dir, "a.rar.r00")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "a.rar.r00"))
+	if !v.IsVolume || v.First != "a.rar" {
+		t.Fatalf("rar.r00 head = %+v", v)
+	}
+	if v.Total != 2 || len(v.Members) != 2 {
+		t.Fatalf("rar.r00 counts = %+v", v)
+	}
+}
+
+func TestResolveVolumeGroupZipMissingZ01(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "data.zip")
+	touch(t, dir, "data.z02")
+
+	v := ResolveVolumeGroup(filepath.Join(dir, "data.zip"))
+	if !v.IsVolume || v.First != "data.zip" {
+		t.Fatalf("missing z01 head = %+v", v)
+	}
+	if v.Total != 3 {
+		t.Fatalf("total = %d, want 3", v.Total)
+	}
+	if len(v.Missing) != 1 || v.Missing[0] != "data.z01" {
+		t.Fatalf("missing = %v", v.Missing)
+	}
+	if len(v.Members) != 2 || v.Members[0] != "data.zip" || v.Members[1] != "data.z02" {
+		t.Fatalf("members = %v", v.Members)
+	}
+}
+
+func TestResolveVolumeGroupZipZ01RequiresZipHead(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir, "old.rar")
+	touch(t, dir, "old.7z")
+	touch(t, dir, "old.zip")
+	touch(t, dir, "old.z01")
+
+	for _, head := range []string{"old.rar", "old.7z"} {
+		if v := ResolveVolumeGroup(filepath.Join(dir, head)); v.IsVolume {
+			t.Fatalf("%s must not borrow old.z01 from the zip volume: %+v", head, v)
+		}
+	}
+	if IsVolumeMember(filepath.Join(dir, "old.rar.z01")) {
+		t.Error("old.rar.z01 is not a member of old.zip")
+	}
 }
