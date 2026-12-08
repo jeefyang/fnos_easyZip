@@ -4,8 +4,8 @@ package store
 
 import "os"
 
-// Windows has no O_NOFOLLOW; the user directory is 0700 and the lock file is
-// created by us, so this fallback is limited to the development platform.
+// Windows 没有 O_NOFOLLOW；用户目录是 0700 且锁文件由本应用创建，因此这个
+// 回退只限开发平台。
 func openReadFile(path string) (*os.File, error) {
 	return os.Open(path)
 }

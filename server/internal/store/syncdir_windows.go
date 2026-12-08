@@ -2,6 +2,5 @@
 
 package store
 
-// Directory fsync is not available on Windows; the rename itself is the
-// durability boundary on the development platform.
+// Windows 没有目录 fsync；在开发平台上，rename 本身就是持久化边界。
 func syncDir(string) error { return nil }

@@ -9,24 +9,23 @@ import (
 
 const archiveMetaVersion = 1
 
-// PasswordBinding is one archive's remembered vault entry. Fingerprint is the
-// key in ArchiveMeta.Passwords: first-volume size plus SHA-256 of the first
-// 1 MiB (SPEC §5 glossary).
+// PasswordBinding 是某个压缩包记住的密码库条目。Fingerprint 是
+// ArchiveMeta.Passwords 的键：首卷字节数加上首 1 MiB 的 SHA-256
+// （GLOSSARY.md「内容指纹」；SPEC §10.1）。
 type PasswordBinding struct {
 	EntryID   string    `json:"entryId"`
 	LastHitAt time.Time `json:"lastHitAt"`
 }
 
-// ArchiveMeta is the single per-user file for archive-scoped memory. The
-// encoding and passwords sections always live in this one document, so a
-// writer cannot update one without the other (SPEC §15 C3).
+// ArchiveMeta 是每用户唯一的按包记忆文件。编码与密码两段始终在同一个文档里，
+// 写入者无法只更新其中一段（SPEC §15 C3）。
 type ArchiveMeta struct {
 	Version   int                        `json:"version"`
 	Encoding  map[string]string          `json:"encoding"`
 	Passwords map[string]PasswordBinding `json:"passwords"`
 }
 
-// NewArchiveMeta returns an empty, normalized document.
+// NewArchiveMeta 返回空的、已归一化的文档。
 func NewArchiveMeta() ArchiveMeta {
 	return ArchiveMeta{
 		Version:   archiveMetaVersion,
@@ -35,8 +34,8 @@ func NewArchiveMeta() ArchiveMeta {
 	}
 }
 
-// LoadArchiveMeta returns the per-user archive memory. A missing file yields
-// an empty document. A corrupt file is moved aside and rebuilt empty.
+// LoadArchiveMeta 返回每用户按包记忆。文件不存在返回空文档；文件损坏则移到
+// 一旁并重建为空文档。
 func (s *Store) LoadArchiveMeta(uid string) (ArchiveMeta, error) {
 	var out ArchiveMeta
 	err := s.withLock(uid, func(dir string) error {
@@ -50,8 +49,8 @@ func (s *Store) LoadArchiveMeta(uid string) (ArchiveMeta, error) {
 	return out, err
 }
 
-// UpdateArchiveMeta performs a locked read-modify-write of the single
-// archive-meta document. Both sections are written in one atomic replace.
+// UpdateArchiveMeta 对唯一的 archive-meta 文档执行加锁读改写。两段在同一次
+// 原子替换里写入。
 func (s *Store) UpdateArchiveMeta(uid string, fn func(*ArchiveMeta) error) error {
 	if fn == nil {
 		return fmt.Errorf("store: nil archive-meta update")
@@ -69,8 +68,8 @@ func (s *Store) UpdateArchiveMeta(uid string, fn func(*ArchiveMeta) error) error
 	})
 }
 
-// SetEncoding records a manual encoding for one archive. An empty encoding
-// removes the entry, returning the archive to automatic detection.
+// SetEncoding 记录某个压缩包的手动编码。空的 encoding 会删除条目，让该包
+// 回到自动探测。
 func (s *Store) SetEncoding(uid, fingerprint, encoding string) error {
 	if fingerprint == "" {
 		return fmt.Errorf("store: empty content fingerprint")
@@ -85,7 +84,7 @@ func (s *Store) SetEncoding(uid, fingerprint, encoding string) error {
 	})
 }
 
-// BindPassword remembers which vault entry opened one archive.
+// BindPassword 记住哪个密码库条目打开过某个压缩包。
 func (s *Store) BindPassword(uid, fingerprint, entryID string, at time.Time) error {
 	if fingerprint == "" || entryID == "" {
 		return fmt.Errorf("store: empty password binding")
@@ -96,8 +95,7 @@ func (s *Store) BindPassword(uid, fingerprint, entryID string, at time.Time) err
 	})
 }
 
-// TouchPassword updates lastHitAt for an existing binding and does nothing
-// when the archive has no binding.
+// TouchPassword 更新已有绑定的 lastHitAt；没有绑定时什么也不做。
 func (s *Store) TouchPassword(uid, fingerprint string, at time.Time) error {
 	if fingerprint == "" {
 		return fmt.Errorf("store: empty content fingerprint")
@@ -113,7 +111,7 @@ func (s *Store) TouchPassword(uid, fingerprint string, at time.Time) error {
 	})
 }
 
-// LookupEncoding returns the manual encoding for a fingerprint.
+// LookupEncoding 返回某个内容指纹的手动编码。
 func (m ArchiveMeta) LookupEncoding(fingerprint string) (string, bool) {
 	if m.Encoding == nil {
 		return "", false
@@ -122,7 +120,7 @@ func (m ArchiveMeta) LookupEncoding(fingerprint string) (string, bool) {
 	return v, ok
 }
 
-// LookupPassword returns the remembered vault binding for a fingerprint.
+// LookupPassword 返回某个内容指纹记住的密码库绑定。
 func (m ArchiveMeta) LookupPassword(fingerprint string) (PasswordBinding, bool) {
 	if m.Passwords == nil {
 		return PasswordBinding{}, false
@@ -131,7 +129,7 @@ func (m ArchiveMeta) LookupPassword(fingerprint string) (PasswordBinding, bool) 
 	return v, ok
 }
 
-// loadArchiveMetaLocked must be called with the user lock held.
+// loadArchiveMetaLocked 必须在持有用户锁时调用。
 func loadArchiveMetaLocked(dir string) (ArchiveMeta, error) {
 	data, found, err := readFilePath(filepath.Join(dir, string(FileArchiveMeta)))
 	if err != nil {

@@ -223,6 +223,30 @@ func TestPrefsCorruptionRecovery(t *testing.T) {
 	}
 }
 
+func TestPrefsNullIsQuarantined(t *testing.T) {
+	s, _ := newTestStore(t)
+	uid := "1004"
+	dir := mustUserDir(t, s, uid)
+
+	if err := os.WriteFile(filepath.Join(dir, string(FilePrefs)), []byte("null"), 0o600); err != nil {
+		t.Fatalf("write null prefs: %v", err)
+	}
+	got, err := s.LoadPrefs(uid)
+	if err != nil {
+		t.Fatalf("LoadPrefs on null: %v", err)
+	}
+	if got != DefaultPrefs() {
+		t.Fatalf("prefs after null = %+v, want defaults", got)
+	}
+	backups, err := filepath.Glob(filepath.Join(dir, "prefs.json.bad-*"))
+	if err != nil {
+		t.Fatalf("glob backups: %v", err)
+	}
+	if len(backups) != 1 {
+		t.Fatalf("got %d backups, want 1", len(backups))
+	}
+}
+
 func TestReadJSONCorruptionPreserved(t *testing.T) {
 	s, _ := newTestStore(t)
 	uid := "1003"

@@ -6,9 +6,8 @@ import (
 	"path/filepath"
 )
 
-// atomicWrite writes data to a temporary file in the destination directory,
-// fsyncs it, and renames it over path. The target is never opened or
-// truncated in place, and rename does not follow a symlink at path.
+// atomicWrite 把 data 写入目标目录内的临时文件，fsync 后 rename 覆盖 path。
+// 目标文件从不被原地打开或截断，rename 也不会跟随 path 上的符号链接。
 func atomicWrite(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")

@@ -1,22 +1,23 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 )
 
 const (
-	// ThemeLight is the default UI theme.
+	// ThemeLight 是默认界面主题。
 	ThemeLight = "light"
-	// ThemeDark selects the dark UI theme.
+	// ThemeDark 选择深色界面主题。
 	ThemeDark = "dark"
-	// EncodingAuto means the engine should detect the filename encoding.
+	// EncodingAuto 表示由引擎自动探测文件名编码。
 	EncodingAuto = "auto"
 )
 
-// Prefs is the per-user preference document. Its JSON field names are the
-// public API contract from SPEC §9.2; do not rename them.
+// Prefs 是每用户偏好文档。JSON 字段名是 SPEC §9.2 的公开接口契约，不要改名。
 type Prefs struct {
 	SmartExtract bool   `json:"smartExtract"`
 	DeleteAfter  bool   `json:"deleteAfter"`
@@ -25,9 +26,8 @@ type Prefs struct {
 	Encoding     string `json:"encoding"`
 }
 
-// DefaultPrefs returns the defaults used when no prefs file exists and for
-// fields omitted from an older file. smartExtract defaults true and
-// deleteAfter defaults false (SPEC §6 and §9.2).
+// DefaultPrefs 返回没有偏好文件、以及旧文件缺字段时使用的默认值。
+// smartExtract 默认开启，deleteAfter 默认关闭（SPEC §6、§9.2）。
 func DefaultPrefs() Prefs {
 	return Prefs{
 		SmartExtract: true,
@@ -38,9 +38,8 @@ func DefaultPrefs() Prefs {
 	}
 }
 
-// LoadPrefs returns the stored preferences, filling missing fields with
-// defaults. A missing file yields defaults. A corrupt file is moved aside
-// with a .bad-<timestamp> suffix and rebuilt with defaults.
+// LoadPrefs 返回已存储的偏好，缺失字段用默认值补齐。文件不存在返回默认值；
+// 文件损坏则改名为 .bad-<时间戳> 备份，并用默认值重建。
 func (s *Store) LoadPrefs(uid string) (Prefs, error) {
 	var out Prefs
 	err := s.withLock(uid, func(dir string) error {
@@ -54,8 +53,8 @@ func (s *Store) LoadPrefs(uid string) (Prefs, error) {
 	return out, err
 }
 
-// SavePrefs replaces the whole preference document. Empty theme/encoding
-// values are normalized to their defaults; explicit false booleans are kept.
+// SavePrefs 整体替换偏好文档。空的 theme/encoding 会归一化为默认值；显式的
+// false 布尔值原样保留。
 func (s *Store) SavePrefs(uid string, p Prefs) error {
 	p.normalize()
 	return s.withLock(uid, func(dir string) error {
@@ -63,8 +62,8 @@ func (s *Store) SavePrefs(uid string, p Prefs) error {
 	})
 }
 
-// UpdatePrefs performs a locked read-modify-write. The callback starts from
-// the stored document (or defaults if absent) and must not retain p.
+// UpdatePrefs 执行加锁的读改写。回调从已存储的文档开始（不存在则为默认值），
+// 且不得保留 p 的引用。
 func (s *Store) UpdatePrefs(uid string, fn func(*Prefs) error) (Prefs, error) {
 	var out Prefs
 	if fn == nil {
@@ -88,7 +87,7 @@ func (s *Store) UpdatePrefs(uid string, fn func(*Prefs) error) (Prefs, error) {
 	return out, err
 }
 
-// loadPrefsLocked must be called with the user lock held.
+// loadPrefsLocked 必须在持有用户锁时调用。
 func loadPrefsLocked(dir string) (Prefs, error) {
 	data, found, err := readFilePath(filepath.Join(dir, string(FilePrefs)))
 	if err != nil {
@@ -111,36 +110,15 @@ func loadPrefsLocked(dir string) (Prefs, error) {
 	return p, nil
 }
 
-// prefsWire distinguishes "field absent" from an explicit false/empty value
-// when merging an older prefs document onto the defaults.
-type prefsWire struct {
-	SmartExtract *bool   `json:"smartExtract"`
-	DeleteAfter  *bool   `json:"deleteAfter"`
-	Theme        *string `json:"theme"`
-	DefaultDir   *string `json:"defaultDir"`
-	Encoding     *string `json:"encoding"`
-}
-
+// decodePrefs 把文档解码到默认值之上：缺失字段保留默认值，显式 false 与空串
+// 按原值处理。JSON null 不是有效文档，交给调用方隔离重建。
 func decodePrefs(data []byte) (Prefs, error) {
 	p := DefaultPrefs()
-	var w prefsWire
-	if err := json.Unmarshal(data, &w); err != nil {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return p, errors.New("store: prefs is null")
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
 		return p, err
-	}
-	if w.SmartExtract != nil {
-		p.SmartExtract = *w.SmartExtract
-	}
-	if w.DeleteAfter != nil {
-		p.DeleteAfter = *w.DeleteAfter
-	}
-	if w.Theme != nil {
-		p.Theme = *w.Theme
-	}
-	if w.DefaultDir != nil {
-		p.DefaultDir = *w.DefaultDir
-	}
-	if w.Encoding != nil {
-		p.Encoding = *w.Encoding
 	}
 	p.normalize()
 	return p, nil

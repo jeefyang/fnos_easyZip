@@ -17,8 +17,8 @@ var (
 	procUnlockFileEx = kernel32.NewProc("UnlockFileEx")
 )
 
-// LockFileEx is not exposed by package syscall, so call it directly. The
-// one-byte range at offset zero locks the sidecar file for the process.
+// syscall 包没有暴露 LockFileEx，因此直接调用。偏移 0 处的单字节区间为
+// 当前进程锁定这个旁路锁文件。
 func lockFile(f *os.File) error {
 	var ov syscall.Overlapped
 	r1, _, e1 := procLockFileEx.Call(
