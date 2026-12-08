@@ -57,6 +57,32 @@ func TestDecompressArgsHaveNoPasswordFlag(t *testing.T) {
 	}
 }
 
+// 归档内以 - 开头的条目名不能被引擎当成开关。
+func TestEntriesFollowSwitchTerminator(t *testing.T) {
+	cases := map[string][]string{
+		"7z test":        sevenZipTestArgs("/data/a.7z", []string{"-psecret"}),
+		"7z extract":     sevenZipExtractArgs(ExtractRequest{Archive: "/data/a.7z", Dest: "/out", Entries: []string{"-psecret"}}),
+		"unrar test":     unrarTestArgs("/data/a.rar", []string{"-psecret"}),
+		"unrar extract":  unrarExtractArgs(ExtractRequest{Archive: "/data/a.rar", Dest: "/out", Entries: []string{"-psecret"}}),
+		"bsdtar extract": bsdtarExtractArgs(ExtractRequest{Archive: "/data/a.tar", Dest: "/out", Entries: []string{"-psecret"}}),
+	}
+	for name, args := range cases {
+		idx := -1
+		for i, a := range args {
+			if a == "--" {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 || idx+1 >= len(args) {
+			t.Fatalf("%s: missing -- before entries: %v", name, args)
+		}
+		if args[idx+1] != "-psecret" {
+			t.Fatalf("%s: entry is not after --: %v", name, args)
+		}
+	}
+}
+
 // unrar 列表在 MSG_ERRONLY 下没有输出，不能带 -idq。
 func TestUnrarListKeepsOutput(t *testing.T) {
 	args := unrarListArgs("/data/a.rar")

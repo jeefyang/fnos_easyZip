@@ -1,0 +1,194 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"easyzip/internal/store"
+	"easyzip/internal/vault"
+)
+
+func newVaultServer(t *testing.T) *Server {
+	t.Helper()
+	s := newT3Server(t)
+	st, err := store.New(s.DataDir)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	s.Vault = vault.New(st)
+	return s
+}
+
+type vaultResponse struct {
+	OK    bool            `json:"ok"`
+	Data  json.RawMessage `json:"data"`
+	Error *Error          `json:"error"`
+}
+
+func decodeVault(t *testing.T, rec *httptest.ResponseRecorder) vaultResponse {
+	t.Helper()
+	var out vaultResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v body=%s", err, rec.Body.String())
+	}
+	return out
+}
+
+func vaultRequest(method, path, uid string, body *bytes.Buffer, contentType string) *http.Request {
+	var req *http.Request
+	if body == nil {
+		req = httptest.NewRequest(method, path, nil)
+	} else {
+		req = httptest.NewRequest(method, path, body)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	setGatewayHeaders(req, uid, "user-"+uid, "false")
+	return req
+}
+
+func TestVaultHTTPCRUD(t *testing.T) {
+	s := newVaultServer(t)
+
+	rec := serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "1000", nil, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET empty = %d %s", rec.Code, rec.Body.String())
+	}
+	var entries []vault.Entry
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &entries); err != nil || len(entries) != 0 {
+		t.Fatalf("empty entries = %+v err=%v", entries, err)
+	}
+
+	body := bytes.NewBufferString(`{"name":"NAS","password":"pw","tags":["home"],"note":"n"}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", body, "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Entry vault.Entry `json:"entry"`
+	}
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &created); err != nil {
+		t.Fatalf("decode created: %v", err)
+	}
+	if created.Entry.ID == "" || created.Entry.Password != "pw" || len(created.Entry.Tags) != 1 {
+		t.Fatalf("created = %+v", created.Entry)
+	}
+
+	dup := bytes.NewBufferString(`{"name":"NAS","password":"other"}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", dup, "application/json"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate = %d %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeVault(t, rec); resp.Error == nil || resp.Error.Code != "INVALID_REQUEST" {
+		t.Fatalf("duplicate error = %+v", resp.Error)
+	}
+
+	over := bytes.NewBufferString(`{"name":"NAS","password":"other","overwrite":true}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", over, "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("overwrite = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "1000", nil, ""))
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &entries); err != nil || len(entries) != 1 || entries[0].Password != "other" {
+		t.Fatalf("entries after overwrite = %+v err=%v", entries, err)
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodDelete, "/api/vault/"+created.Entry.ID, "1000", nil, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serveT3(s, vaultRequest(http.MethodDelete, "/api/vault/"+created.Entry.ID, "1000", nil, ""))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("DELETE missing = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestVaultHTTPImportExportAndIsolation(t *testing.T) {
+	s := newVaultServer(t)
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile("file", "vault.csv")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := part.Write([]byte("name,password,tags,note\nA,1,x|y,n\nB,2,,\n")); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart: %v", err)
+	}
+	rec := serveT3(s, vaultRequest(http.MethodPost, "/api/vault/import", "2000", &buf, mw.FormDataContentType()))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import = %d %s", rec.Code, rec.Body.String())
+	}
+	var result vault.ImportResult
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &result); err != nil {
+		t.Fatalf("decode import: %v", err)
+	}
+	if result.Imported != 2 || result.Total != 2 {
+		t.Fatalf("import result = %+v", result)
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault/export", "2000", nil, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Disposition"); got == "" {
+		t.Fatal("export should be offered as a download")
+	}
+	var exp vault.Export
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &exp); err != nil {
+		t.Fatalf("decode export: %v", err)
+	}
+	if len(exp.Entries) != 2 || exp.Entries[0].Password == "" {
+		t.Fatalf("export = %+v", exp)
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "2001", nil, ""))
+	var other []vault.Entry
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &other); err != nil || len(other) != 0 {
+		t.Fatalf("user isolation failed: %+v err=%v", other, err)
+	}
+}
+
+func TestVaultHTTPImportRawJSON(t *testing.T) {
+	s := newVaultServer(t)
+	body := bytes.NewBufferString(`[{"name":"A","password":"1"}]`)
+	rec := serveT3(s, vaultRequest(http.MethodPost, "/api/vault/import?format=json", "2100", body, "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("raw import = %d %s", rec.Code, rec.Body.String())
+	}
+	var result vault.ImportResult
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &result); err != nil || result.Imported != 1 {
+		t.Fatalf("raw import result = %+v err=%v", result, err)
+	}
+}
+
+func TestVaultHTTPValidation(t *testing.T) {
+	s := newVaultServer(t)
+	body := bytes.NewBufferString(`{"name":""}`)
+	rec := serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "2200", body, "application/json"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty name = %d %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeVault(t, rec); resp.Error == nil || resp.Error.Message != "名称不能为空" {
+		t.Fatalf("validation error = %+v", resp.Error)
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault/export", "2200", nil, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty export = %d", rec.Code)
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "0", nil, ""))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("uid 0 = %d, want 401", rec.Code)
+	}
+}

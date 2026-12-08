@@ -21,12 +21,20 @@ func sevenZipListArgs(archive string) []string {
 
 func sevenZipTestArgs(archive string, entries []string) []string {
 	args := []string{"t", "-bso0", "-bsp0", archive}
-	return append(args, entries...)
+	return withEntries(args, entries)
 }
 
 func sevenZipExtractArgs(req ExtractRequest) []string {
 	args := []string{"x", "-o" + req.Dest, "-y", "-aou", "-mmt=on", "-bsp1", "-bb1", req.Archive}
-	return append(args, req.Entries...)
+	return withEntries(args, req.Entries)
+}
+
+// withEntries 在条目名前插入 --，避免归档内以 - 开头的文件名被引擎当作开关。
+func withEntries(args, entries []string) []string {
+	if len(entries) == 0 {
+		return args
+	}
+	return append(append(args, "--"), entries...)
 }
 
 func sevenZipCompressArgs(req CompressRequest) ([]string, error) {
@@ -91,12 +99,12 @@ func unrarListArgs(archive string) []string {
 // consio.cpp 的 GetConsolePassword 仍向 stderr 打提示并从重定向的 stdin 读一行。
 func unrarTestArgs(archive string, entries []string) []string {
 	args := []string{"t", "-idq", archive}
-	return append(args, entries...)
+	return withEntries(args, entries)
 }
 
 func unrarExtractArgs(req ExtractRequest) []string {
 	args := []string{"x", "-y", "-o+", "-idq", req.Archive}
-	args = append(args, req.Entries...)
+	args = withEntries(args, req.Entries)
 	// unrar 的目标目录必须带尾分隔符，否则会被当成条目名。
 	dest := req.Dest
 	if !strings.HasSuffix(dest, string(filepath.Separator)) && !strings.HasSuffix(dest, "/") {
@@ -115,7 +123,7 @@ func bsdtarTestArgs(archive string) []string {
 
 func bsdtarExtractArgs(req ExtractRequest) []string {
 	args := []string{"-x", "-f", req.Archive, "-C", req.Dest, "--no-same-owner", "--no-same-permissions"}
-	return append(args, req.Entries...)
+	return withEntries(args, req.Entries)
 }
 
 func bsdtarCompressArgs(req CompressRequest) ([]string, error) {

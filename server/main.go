@@ -29,6 +29,7 @@ import (
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
 	"easyzip/internal/store"
+	"easyzip/internal/vault"
 )
 
 var version = "0.1.0-dev"
@@ -74,15 +75,16 @@ func main() {
 	roots = append(roots, splitList(os.Getenv("TRIM_DATA_SHARE_PATHS"))...)
 	guard := paths.NewGuard(roots)
 
-	apiSocket := firstNonEmpty(*platformSocket, os.Getenv("TRIM_API_SOCKET"), platform.DefaultSocket)
-	platformClient := platform.NewClient(apiSocket, os.Getenv("TRIM_API_TOKEN"), "easyzip")
-	users := authz.NewUserDirs(data)
-	access := authz.New(guard, platformClient)
 	st, err := store.New(data)
 	if err != nil {
 		slog.Error("open store", "err", err)
 		os.Exit(1)
 	}
+
+	apiSocket := firstNonEmpty(*platformSocket, os.Getenv("TRIM_API_SOCKET"), platform.DefaultSocket)
+	platformClient := platform.NewClient(apiSocket, os.Getenv("TRIM_API_TOKEN"), "easyzip")
+	users := authz.NewUserDirs(data)
+	access := authz.New(guard, platformClient)
 	eng := engine.NewManager(engine.Discover(firstNonEmpty(os.Getenv("TRIM_APPDEST"), ".")), 0)
 	jobs := job.NewManager(st, access, extract.New(eng, access), 2)
 
@@ -96,6 +98,7 @@ func main() {
 		Guard:               guard,
 		Platform:            platformClient,
 		Jobs:                jobs,
+		Vault:               vault.New(st),
 		StartedAt:           time.Now(),
 	}
 	if *socket == "" && *devUser > 0 {

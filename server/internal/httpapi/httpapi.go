@@ -22,12 +22,14 @@ import (
 	"easyzip/internal/job"
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
+	"easyzip/internal/vault"
 )
 
 const (
 	// DefaultGatewayPrefix 是飞牛应用网关转发时附加的路径前缀。
 	DefaultGatewayPrefix = "/app/easyzip"
 	maxAPIBody           = 1 << 20
+	maxVaultImportBody   = 12 << 20
 )
 
 // Envelope 是全部接口的统一响应信封（SPEC §9.1）。
@@ -67,6 +69,9 @@ type Server struct {
 	// Jobs 是任务队列；未配置时任务端点返回 503。
 	Jobs *job.Manager
 
+	// Vault 是每用户密码库；未配置时不注册相关路由。
+	Vault *vault.Service
+
 	GatewayPrefix string
 	StartedAt     time.Time
 }
@@ -92,13 +97,20 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.handleJobRetry)
 	mux.HandleFunc("PUT /api/admin/concurrency", s.handleAdminConcurrency)
 	mux.HandleFunc("GET /api/admin/concurrency", s.handleConcurrencyGet)
+	if s.Vault != nil {
+		mux.HandleFunc("GET /api/vault", s.handleVaultList)
+		mux.HandleFunc("POST /api/vault", s.handleVaultCreate)
+		mux.HandleFunc("DELETE /api/vault/{id}", s.handleVaultDelete)
+		mux.HandleFunc("POST /api/vault/import", s.handleVaultImport)
+		mux.HandleFunc("GET /api/vault/export", s.handleVaultExport)
+	}
 	mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("/api", s.handleAPINotFound)
 	mux.HandleFunc("/api/", s.handleAPINotFound)
 	mux.Handle("/", s.staticHandler())
 
 	h := s.authenticate(mux)
-	h = limitBody(h, maxAPIBody)
+	h = limitBody(h)
 	h = withRecover(h)
 	return stripGatewayPrefix(h, s.gatewayPrefix())
 }
@@ -384,11 +396,16 @@ func Fail(w http.ResponseWriter, status int, code, message, hint string) {
 	WriteJSON(w, status, Envelope{OK: false, Error: &Error{Code: code, Message: message, Hint: hint}})
 }
 
-// limitBody 限制 API 请求体大小，静态资源不受影响。
-func limitBody(next http.Handler, max int64) http.Handler {
+// limitBody 限制 API 请求体大小，静态资源不受影响。密码库导入放宽到 12MB，
+// 以容纳 multipart 开销；单个文件仍由端点限制为 10MB。
+func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) {
-			r.Body = http.MaxBytesReader(w, r.Body, max)
+			limit := int64(maxAPIBody)
+			if r.URL.Path == "/api/vault/import" {
+				limit = maxVaultImportBody
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})

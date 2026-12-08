@@ -865,3 +865,49 @@ func TestRepairModes(t *testing.T) {
 	requirePerm(t, uidDir, dirMode)
 	requirePerm(t, filepath.Join(uidDir, string(FilePrefs)), fileMode)
 }
+
+func TestUpdateFileRawReadModifyWrite(t *testing.T) {
+	s, _ := newTestStore(t)
+	uid := "6001"
+
+	if err := s.UpdateFile(uid, FileVault, func(old []byte, found bool) ([]byte, error) {
+		if found || len(old) != 0 {
+			t.Fatalf("first update: found=%v old=%q", found, old)
+		}
+		return []byte("first"), nil
+	}); err != nil {
+		t.Fatalf("first UpdateFile: %v", err)
+	}
+	if err := s.UpdateFile(uid, FileVault, func(old []byte, found bool) ([]byte, error) {
+		if !found || string(old) != "first" {
+			t.Fatalf("second update: found=%v old=%q", found, old)
+		}
+		return []byte("second"), nil
+	}); err != nil {
+		t.Fatalf("second UpdateFile: %v", err)
+	}
+	data, found, err := s.Read(uid, FileVault)
+	if err != nil || !found || string(data) != "second" {
+		t.Fatalf("Read after updates: found=%v data=%q err=%v", found, data, err)
+	}
+
+	boom := errors.New("boom")
+	if err := s.UpdateFile(uid, FileVault, func([]byte, bool) ([]byte, error) {
+		return nil, boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("callback error = %v, want boom", err)
+	}
+	data, _, err = s.Read(uid, FileVault)
+	if err != nil || string(data) != "second" {
+		t.Fatalf("file changed after failed update: %q err=%v", data, err)
+	}
+
+	if err := s.UpdateFile(uid, File("../vault.json"), func([]byte, bool) ([]byte, error) {
+		return nil, nil
+	}); !errors.Is(err, ErrInvalidFile) {
+		t.Fatalf("invalid file error = %v, want ErrInvalidFile", err)
+	}
+	if err := s.UpdateFile(uid, FileVault, nil); err == nil {
+		t.Fatal("nil update function must fail")
+	}
+}
