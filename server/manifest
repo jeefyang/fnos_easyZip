@@ -1,0 +1,15 @@
+appname               = easyzip
+version               = 0.1.0
+display_name          = 智能解压
+desc                  = <div><strong>智能解压</strong><br/>飞牛原生压缩 / 解压工具：<br/>• 批量入队，自动识别分卷<br/>• 密码库与自动试库<br/>• 中文、日文、繁体文件名乱码修复<br/>• 智能解压与解压后自动删源</div>
+platform              = x86
+source                = thirdparty
+maintainer            = jeefyang
+maintainer_url        = https://github.com/jeefyang
+distributor           = jeefyang
+distributor_url       = https://github.com/jeefyang/fnos_easyZip
+os_min_version        = 1.2.0401
+desktop_uidir         = ui
+desktop_applaunchname = easyzip.main
+micro_app             = true
+ctl_stop              = true

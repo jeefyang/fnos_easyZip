@@ -1,0 +1,10 @@
+* text=auto
+*.go text eol=lf
+*.sh text eol=lf
+server/cmd/* text eol=lf
+*.md text eol=lf
+*.png binary
+*.PNG binary
+*.zip binary
+*.fpk binary
+*.exe binary

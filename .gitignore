@@ -4,3 +4,10 @@
 # 系统杂物
 .DS_Store
 Thumbs.db
+
+# 本地工具链与构建产物
+.tools/
+web/node_modules/
+web/dist/
+tmp/
+*.fpk
