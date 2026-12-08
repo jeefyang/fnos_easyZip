@@ -44,13 +44,6 @@ type ImportResult struct {
 	Invalid     []InvalidItem    `json:"invalid,omitempty"`
 }
 
-// ParseError 是导入文件无法解析。
-type ParseError struct {
-	Message string
-}
-
-func (e *ParseError) Error() string { return e.Message }
-
 // Export 是导出文件形状。
 type Export struct {
 	Version    int     `json:"version"`

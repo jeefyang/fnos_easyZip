@@ -27,7 +27,9 @@ type fakeProber struct {
 	calls     []call
 	listErr   map[string]error
 	testErr   map[string]error
+	entries   []engine.Entry
 	accept    string
+	plain     bool
 	delay     time.Duration
 	active    int
 	maxActive int
@@ -68,11 +70,15 @@ func (f *fakeProber) List(ctx context.Context, req engine.ListRequest) (engine.L
 	if err := f.listErr[req.Password]; err != nil {
 		return engine.ListResult{}, err
 	}
-	return engine.ListResult{Entries: []engine.Entry{
-		{Name: "big.bin", Size: 100},
-		{Name: "a.txt", Size: 1},
-		{Name: "dir", IsDir: true},
-	}}, nil
+	entries := f.entries
+	if entries == nil {
+		entries = []engine.Entry{
+			{Name: "big.bin", Size: 100, Encrypted: !f.plain},
+			{Name: "a.txt", Size: 1, Encrypted: !f.plain},
+			{Name: "dir", IsDir: true},
+		}
+	}
+	return engine.ListResult{Entries: entries}, nil
 }
 
 func (f *fakeProber) Test(_ context.Context, req engine.TestRequest) error {
@@ -135,7 +141,7 @@ func TestCandidateOrderAndHit(t *testing.T) {
 	b := mustEntry(t, v, uid, "b", "pw2")
 	c := mustEntry(t, v, uid, "c", "pw3")
 
-	fp, err := fingerprint.Content(archive)
+	fp, err := fingerprint.ContentFingerprint(archive)
 	if err != nil {
 		t.Fatalf("fingerprint: %v", err)
 	}
@@ -162,7 +168,13 @@ func TestCandidateOrderAndHit(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	want := []string{"explicit", "pw2", "pw3"}
-	lists := fake.callsOf("list")
+	allLists := fake.callsOf("list")
+	lists := make([]call, 0, len(allLists))
+	for _, c := range allLists {
+		if c.password != "" { // 跳过加密门禁的无密码列表
+			lists = append(lists, c)
+		}
+	}
 	if len(lists) != len(want) {
 		t.Fatalf("list calls = %+v", lists)
 	}
@@ -193,7 +205,7 @@ func TestCandidateOrderAndHit(t *testing.T) {
 	}
 }
 
-func TestAllFailedAndDedupe(t *testing.T) {
+func TestAllFailedCountsEachEntry(t *testing.T) {
 	svc, _, v, archive, fake := setup(t)
 	uid := "1001"
 	mustEntry(t, v, uid, "a", "same")
@@ -204,8 +216,8 @@ func TestAllFailedAndDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Try: %v", err)
 	}
-	if !res.AllFailed || res.Hit != nil || res.Tried != 1 {
-		t.Fatalf("dedupe/all-failed result = %+v", res)
+	if !res.AllFailed || res.Hit != nil || res.Tried != 2 {
+		t.Fatalf("all-failed result = %+v, want two tried entries", res)
 	}
 }
 
@@ -294,6 +306,44 @@ func TestTryIsGloballySerialized(t *testing.T) {
 	fake.mu.Unlock()
 	if maxActive != 1 {
 		t.Fatalf("max concurrent probes = %d, want 1", maxActive)
+	}
+}
+
+func TestNotEncryptedSkipsVault(t *testing.T) {
+	svc, _, v, archive, fake := setup(t)
+	uid := "1007"
+	mustEntry(t, v, uid, "a", "pw1")
+	fake.plain = true
+
+	res, err := svc.Try(context.Background(), Request{UID: uid, Archive: archive, Auto: true})
+	if err != nil {
+		t.Fatalf("Try: %v", err)
+	}
+	if !res.NotEncrypted || res.Tried != 0 || res.Hit != nil {
+		t.Fatalf("not-encrypted result = %+v", res)
+	}
+	if len(fake.callsOf("test")) != 0 {
+		t.Fatal("not-encrypted archive must not run a password test")
+	}
+}
+
+func TestNoFileEntryStillRunsSecondLevel(t *testing.T) {
+	svc, _, v, archive, fake := setup(t)
+	uid := "1008"
+	mustEntry(t, v, uid, "a", "pw1")
+	fake.accept = "pw1"
+	fake.entries = []engine.Entry{{Name: "dir", IsDir: true, Encrypted: true}}
+
+	res, err := svc.Try(context.Background(), Request{UID: uid, Archive: archive, Auto: true})
+	if err != nil {
+		t.Fatalf("Try: %v", err)
+	}
+	if res.Hit == nil {
+		t.Fatalf("result = %+v, want hit", res)
+	}
+	tests := fake.callsOf("test")
+	if len(tests) != 1 || tests[0].entry != "" {
+		t.Fatalf("header probe without a file should still run a whole-archive test: %+v", tests)
 	}
 }
 

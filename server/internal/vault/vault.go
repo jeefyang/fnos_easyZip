@@ -51,12 +51,16 @@ var (
 	ErrCorrupt        = errors.New("vault: corrupt vault document")
 )
 
-// ValidationError 是条目字段不合法。
-type ValidationError struct {
+// InvalidError 是条目字段或导入文件不合法。
+type InvalidError struct {
 	Message string
 }
 
-func (e *ValidationError) Error() string { return e.Message }
+func (e *InvalidError) Error() string { return e.Message }
+
+// ValidationError 与 ParseError 是 InvalidError 的语义别名。
+type ValidationError = InvalidError
+type ParseError = InvalidError
 
 // Service 是每用户密码库。
 type Service struct {
@@ -128,7 +132,9 @@ func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 			updated.Password = in.Password
 			updated.Tags = cloneTags(in.Tags)
 			updated.Note = in.Note
-			updated.Source = in.Source
+			if updated.Source == "" {
+				updated.Source = in.Source
+			}
 			entries[i] = updated
 			out = updated
 			return encryptEntries(key, entries)

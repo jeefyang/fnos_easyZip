@@ -171,13 +171,10 @@ func parseBool(v string) bool {
 }
 
 func (s *Server) failVault(w http.ResponseWriter, err error) {
-	var ve *vault.ValidationError
-	var pe *vault.ParseError
+	var ie *vault.InvalidError
 	switch {
-	case errors.As(err, &ve):
-		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), ve.Message, "修改后重试")
-	case errors.As(err, &pe):
-		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), pe.Message, "检查文件格式后重试")
+	case errors.As(err, &ie):
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), ie.Message, "修改或检查文件后重试")
 	case errors.Is(err, vault.ErrNameExists):
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "同名条目已存在", "确认覆盖后重试")
 	case errors.Is(err, vault.ErrNotFound):

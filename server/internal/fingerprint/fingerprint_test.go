@@ -18,22 +18,22 @@ func writeFile(t *testing.T, name, content string) string {
 
 func TestContentIsStableAndSensitive(t *testing.T) {
 	a := writeFile(t, "a.bin", "hello")
-	first, err := Content(a)
+	first, err := ContentFingerprint(a)
 	if err != nil {
-		t.Fatalf("Content: %v", err)
+		t.Fatalf("ContentFingerprint: %v", err)
 	}
-	second, err := Content(a)
+	second, err := ContentFingerprint(a)
 	if err != nil {
-		t.Fatalf("Content again: %v", err)
+		t.Fatalf("ContentFingerprint again: %v", err)
 	}
 	if first != second {
 		t.Fatalf("fingerprint changed: %q vs %q", first, second)
 	}
 
 	b := writeFile(t, "b.bin", "hellO")
-	other, err := Content(b)
+	other, err := ContentFingerprint(b)
 	if err != nil {
-		t.Fatalf("Content other: %v", err)
+		t.Fatalf("ContentFingerprint other: %v", err)
 	}
 	if first == other {
 		t.Fatalf("different content produced the same fingerprint %q", first)
@@ -46,9 +46,9 @@ func TestContentIsStableAndSensitive(t *testing.T) {
 
 func TestContentEmptyFile(t *testing.T) {
 	p := writeFile(t, "empty.bin", "")
-	got, err := Content(p)
+	got, err := ContentFingerprint(p)
 	if err != nil {
-		t.Fatalf("Content: %v", err)
+		t.Fatalf("ContentFingerprint: %v", err)
 	}
 	if !strings.HasPrefix(got, "0:") {
 		t.Fatalf("empty fingerprint = %q, want size 0 prefix", got)
@@ -56,7 +56,7 @@ func TestContentEmptyFile(t *testing.T) {
 }
 
 func TestContentMissingFile(t *testing.T) {
-	if _, err := Content(filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, err := ContentFingerprint(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing file must fail")
 	}
 }

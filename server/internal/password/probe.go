@@ -2,12 +2,14 @@
 //
 // 候选顺序（SPEC §6.4）：显式密码 → 本包绑定条目 → 最近命中（最多 20 条）
 // → 库内顺序。验证分两级：先用列表模式做头部探针，再只测一个最小非空条目。
-// 同一时刻全局只允许一个试库（SPEC §14.3）。
+// 同一时刻全局只允许一个试库（SPEC §14.3）。调用方只应在加密包上使用本包；
+// 非加密包会由加密门禁直接返回，不进入试库。
 package password
 
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -16,6 +18,14 @@ import (
 	"easyzip/internal/fingerprint"
 	"easyzip/internal/store"
 	"easyzip/internal/vault"
+)
+
+// 候选来源。
+const (
+	SourceExplicit = "explicit"
+	SourceBound    = "bound"
+	SourceRecent   = "recent"
+	SourceVault    = "vault"
 )
 
 // Prober 是试库需要的最小引擎接口，*engine.Manager 直接满足。
@@ -32,11 +42,13 @@ type Candidate struct {
 	Source   string `json:"source"`
 }
 
-// Result 是一次试库的结果。AllFailed 为真时调用方应转 waiting_password。
+// Result 是一次试库的结果。AllFailed 为真时调用方应转 waiting_password；
+// NotEncrypted 为真表示包没有加密，不应进入试库。
 type Result struct {
-	Hit       *Candidate `json:"hit,omitempty"`
-	Tried     int        `json:"tried"`
-	AllFailed bool       `json:"allFailed"`
+	Hit          *Candidate `json:"hit,omitempty"`
+	Tried        int        `json:"tried"`
+	AllFailed    bool       `json:"allFailed"`
+	NotEncrypted bool       `json:"notEncrypted,omitempty"`
 }
 
 // ProgressFunc 在每个候选开始前调用，tried 从 1 开始。
@@ -74,7 +86,15 @@ func (s *Service) Try(ctx context.Context, req Request) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	fp, err := fingerprint.Content(req.Archive)
+	encrypted, err := s.isEncrypted(ctx, req.Archive)
+	if err != nil {
+		return Result{}, err
+	}
+	if !encrypted {
+		return Result{NotEncrypted: true}, nil
+	}
+
+	fp, err := fingerprint.ContentFingerprint(req.Archive)
 	if err != nil {
 		return Result{}, apperr.Wrap(err, "计算内容指纹失败")
 	}
@@ -100,8 +120,12 @@ func (s *Service) Try(ctx context.Context, req Request) (Result, error) {
 		}
 		now := time.Now().UTC()
 		if c.ID != "" {
-			_ = s.vault.Touch(req.UID, c.ID, now)
-			_ = s.store.BindPassword(req.UID, fp, c.ID, now)
+			if err := s.vault.Touch(req.UID, c.ID, now); err != nil {
+				slog.Warn("try-vault touch", "uid", req.UID, "entry", c.ID, "err", err)
+			}
+			if err := s.store.BindPassword(req.UID, fp, c.ID, now); err != nil {
+				slog.Warn("try-vault bind", "uid", req.UID, "entry", c.ID, "err", err)
+			}
 		}
 		hit := c
 		res.Hit = &hit
@@ -111,19 +135,46 @@ func (s *Service) Try(ctx context.Context, req Request) (Result, error) {
 	return res, nil
 }
 
+// isEncrypted 用无密码列表判断包是否需要密码。头部加密会让列表直接报
+// PASSWORD_REQUIRED；AES zip 等可读文件头的情况则看条目的 Encrypted 标记。
+func (s *Service) isEncrypted(ctx context.Context, archive string) (bool, error) {
+	res, err := s.prober.List(ctx, engine.ListRequest{Archive: archive})
+	if err != nil {
+		var ae *apperr.Error
+		if errors.As(err, &ae) &&
+			(ae.Code == apperr.CodePasswordRequired || ae.Code == apperr.CodePasswordWrong) {
+			return true, nil
+		}
+		return false, err
+	}
+	for _, e := range res.Entries {
+		if e.Encrypted {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 	out := make([]Candidate, 0, 24)
 	seen := make(map[string]bool)
 	add := func(c Candidate) {
-		if c.Password == "" || seen[c.Password] {
+		if c.Password == "" {
 			return
 		}
-		seen[c.Password] = true
+		// 同一个库内条目可能同时出现在绑定与最近命中里，按 id 去重；
+		// 不同条目即使密码相同也各自计数，保持「已试 N 个」按条目计算。
+		if c.ID != "" {
+			if seen[c.ID] {
+				return
+			}
+			seen[c.ID] = true
+		}
 		out = append(out, c)
 	}
 
 	if req.Explicit != "" {
-		add(Candidate{Password: req.Explicit, Source: "explicit", Name: "统一密码"})
+		add(Candidate{Password: req.Explicit, Source: SourceExplicit, Name: "统一密码"})
 	}
 	if !req.Auto {
 		return out, nil
@@ -144,7 +195,7 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 	}
 	if binding, ok := meta.LookupPassword(fp); ok {
 		if e, ok := byID[binding.EntryID]; ok {
-			add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: "bound"})
+			add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceBound})
 		}
 	}
 
@@ -153,10 +204,10 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 		return nil, err
 	}
 	for _, e := range recent {
-		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: "recent"})
+		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceRecent})
 	}
 	for _, e := range entries {
-		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: "vault"})
+		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceVault})
 	}
 	return out, nil
 }
@@ -166,11 +217,12 @@ func (s *Service) verify(ctx context.Context, archive, password string) error {
 	if err != nil {
 		return err
 	}
-	name := probeEntryName(res.Entries)
-	if name == "" {
-		return nil
+	// 没有文件条目时仍做一次整套测试，保证「命中才整套解压」的两级验证。
+	req := engine.TestRequest{Archive: archive, Password: password}
+	if name := probeEntryName(res.Entries); name != "" {
+		req.Entries = []string{name}
 	}
-	return s.prober.Test(ctx, engine.TestRequest{Archive: archive, Password: password, Entries: []string{name}})
+	return s.prober.Test(ctx, req)
 }
 
 // probeEntryName 选最小的非空文件条目做单条目测试；没有文件时退回第一个文件。

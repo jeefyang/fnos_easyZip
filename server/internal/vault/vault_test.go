@@ -170,6 +170,21 @@ func TestEntryValidation(t *testing.T) {
 	}
 }
 
+func TestOverwritePreservesSource(t *testing.T) {
+	s, _, _ := newService(t)
+	uid := "1009"
+	if _, err := s.Import(uid, []byte(`[{"name":"a","password":"1"}]`), "json", false); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	updated, err := s.Create(uid, Entry{Name: "a", Password: "2"}, true)
+	if err != nil {
+		t.Fatalf("Create overwrite: %v", err)
+	}
+	if updated.Source != SourceImport {
+		t.Fatalf("overwrite changed source to %q, want %q", updated.Source, SourceImport)
+	}
+}
+
 func TestEntryLimit(t *testing.T) {
 	s, _, _ := newService(t)
 	uid := "1004"

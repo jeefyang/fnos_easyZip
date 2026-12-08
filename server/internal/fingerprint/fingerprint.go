@@ -13,8 +13,8 @@ import (
 
 const sampleSize = 1 << 20
 
-// Content 返回 firstVolume 的内容指纹。
-func Content(firstVolume string) (string, error) {
+// ContentFingerprint 返回 firstVolume 的内容指纹。
+func ContentFingerprint(firstVolume string) (string, error) {
 	f, err := os.Open(firstVolume)
 	if err != nil {
 		return "", fmt.Errorf("fingerprint: open: %w", err)
