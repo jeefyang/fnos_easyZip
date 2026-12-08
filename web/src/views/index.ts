@@ -1,0 +1,57 @@
+import type { AppState, Route } from "../types";
+import { esc, icon } from "../ui";
+import { renderExtract } from "./extract";
+import { renderCompress } from "./compress";
+import { renderQueue } from "./queue";
+import { renderSettings } from "./settings";
+
+const tabs: { route: Route; label: string; icon: "archive" | "compress" | "queue" | "settings" }[] = [
+  { route: "extract", label: "解压", icon: "archive" },
+  { route: "compress", label: "压缩", icon: "compress" },
+  { route: "queue", label: "队列", icon: "queue" },
+  { route: "settings", label: "设置", icon: "settings" }
+];
+
+function renderView(s: AppState): string {
+  switch (s.route) {
+    case "extract": return renderExtract(s);
+    case "compress": return renderCompress(s);
+    case "queue": return renderQueue(s);
+    case "settings": return renderSettings(s);
+  }
+}
+
+function tabbar(s: AppState): string {
+  const activeJobs = s.jobs.filter((job) =>
+    ["queued", "running", "waiting_password", "cancelling"].includes(job.state)).length;
+  return '<nav class="tabbar" aria-label="主导航">' + tabs.map((tab) => {
+    const active = s.route === tab.route;
+    const badge = tab.route === "queue" && activeJobs > 0
+      ? '<span class="tab-badge">' + activeJobs + "</span>" : "";
+    return '<button class="tab' + (active ? " on" : "") + '" data-action="nav" data-route="' + tab.route + '"' +
+      (active ? ' aria-current="page"' : "") + ">" +
+      '<span class="tab-ic">' + icon(tab.icon) + badge + "</span>" +
+      "<span>" + tab.label + "</span></button>";
+  }).join("") + "</nav>";
+}
+
+function appbar(s: AppState): string {
+  return '<header class="appbar">' +
+    '<div class="applogo">EZ</div>' +
+    '<div class="apptitle"><b>智能解压</b><small>easyzip · v' + esc(s.context.version.app) + "</small></div>" +
+    '<span class="grow"></span>' +
+    '<button class="mode-chip ' + (s.mock ? "mock" : "live") + '" data-action="toggle-mock" title="切换 Mock / 真实 API">' +
+    '<span class="mode-dot"></span>' + (s.mock ? "Mock" : "Live") + "</button>" +
+    '<span class="version-chip">v' + esc(s.context.version.app) + "</span>" +
+    "</header>";
+}
+
+export function renderApp(s: AppState): string {
+  const toast = s.toast ? '<div class="toast" role="status">' + esc(s.toast) + "</div>" : "";
+  return '<div class="app">' + appbar(s) +
+    '<main class="main">' + renderView(s) + "</main>" +
+    tabbar(s) + toast +
+    '<input id="archive-picker" type="file" multiple hidden accept=".7z,.zip,.rar,.tar,.gz,.bz2,.xz,.zst,.lz4,.br,.001,.z01,.r00,.part1">' +
+    '<input id="compress-picker" type="file" multiple hidden>' +
+    "</div>";
+}
