@@ -1,0 +1,336 @@
+import type {
+  ArchiveItem, Bootstrap, CompressState, Job, Prefs, VaultEntry
+} from "./types";
+
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
+
+function ago(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
+const inbox: ArchiveItem[] = [
+  {
+    id: "arc-trip",
+    name: "旅行照片.7z.001",
+    path: "/vol1/照片/旅行照片.7z.001",
+    format: "7z",
+    sizeBytes: 2.14 * GB,
+    itemCount: 1280,
+    volumes: { first: 1, total: 4 },
+    options: { smartExtract: true, deleteSource: false, encoding: "auto" },
+    files: [
+      {
+        id: "trip-photos", name: "照片", kind: "dir", children: [
+          { id: "trip-img1", name: "IMG_0001.jpg", kind: "file", size: 4.2 * MB, preview: { kind: "image" } },
+          { id: "trip-img2", name: "IMG_0002.jpg", kind: "file", size: 3.8 * MB, preview: { kind: "image" } },
+          { id: "trip-img3", name: "IMG_0003.jpg", kind: "file", size: 5.1 * MB, preview: { kind: "image" } },
+          { id: "trip-img4", name: "IMG_0004.jpg", kind: "file", size: 4.6 * MB, preview: { kind: "image" } },
+          { id: "trip-img5", name: "IMG_0005.jpg", kind: "file", size: 3.3 * MB, preview: { kind: "image" } },
+          { id: "trip-img6", name: "IMG_0006.jpg", kind: "file", size: 4.9 * MB, preview: { kind: "image" } }
+        ]
+      },
+      {
+        id: "trip-videos", name: "视频", kind: "dir", children: [
+          { id: "trip-vid1", name: "海边日落.mp4", kind: "file", size: 42 * MB, preview: { kind: "binary" } },
+          { id: "trip-vid2", name: "延时摄影.mp4", kind: "file", size: 86 * MB, preview: { kind: "binary" } }
+        ]
+      },
+      {
+        id: "trip-readme", name: "行程说明.txt", kind: "file", size: 3.1 * 1024,
+        preview: { kind: "text", text: "2026 海岛旅行\n\n第一天：抵达、入住\n第二天：环岛与日落\n第三天：返程\n\n原图保存在 照片/ 目录，视频已压缩。" }
+      }
+    ]
+  },
+  {
+    id: "arc-project",
+    name: "项目备份.zip",
+    path: "/vol1/下载/项目备份.zip",
+    format: "zip",
+    sizeBytes: 1.28 * GB,
+    itemCount: 342,
+    options: { smartExtract: true, deleteSource: false, encoding: "auto" },
+    files: [
+      {
+        id: "proj-src", name: "src", kind: "dir", children: [
+          { id: "proj-main", name: "main.ts", kind: "file", size: 12.4 * 1024, preview: { kind: "text", text: "export function boot() {\n  console.log(\"easyzip\");\n}\n" } },
+          { id: "proj-api", name: "api.ts", kind: "file", size: 8.7 * 1024, preview: { kind: "text", text: "export async function listJobs() {\n  // ...\n}\n" } }
+        ]
+      },
+      {
+        id: "proj-docs", name: "docs", kind: "dir", children: [
+          { id: "proj-spec", name: "SPEC.md", kind: "file", size: 46 * 1024, preview: { kind: "text", text: "# easyzip 规格\n\n四屏、七状态、三引擎。" } }
+        ]
+      },
+      { id: "proj-readme", name: "README.md", kind: "file", size: 2.2 * 1024, preview: { kind: "text", text: "# 项目备份\n\n内部资料，请勿外传。" } }
+    ]
+  },
+  {
+    id: "arc-design",
+    name: "设计素材.tar.gz",
+    path: "/vol2/备份/设计素材.tar.gz",
+    format: "tar.gz",
+    sizeBytes: 1.16 * GB,
+    itemCount: 88,
+    options: { smartExtract: false, deleteSource: false, encoding: "gb18030" },
+    files: [
+      {
+        id: "design-icons", name: "图标", kind: "dir", children: [
+          { id: "design-icon1", name: "archive.svg", kind: "file", size: 6.1 * 1024, preview: { kind: "text", text: "<svg viewBox=\"0 0 24 24\"></svg>" } },
+          { id: "design-icon2", name: "queue.svg", kind: "file", size: 4.8 * 1024, preview: { kind: "text", text: "<svg viewBox=\"0 0 24 24\"></svg>" } }
+        ]
+      },
+      {
+        id: "design-fonts", name: "字体", kind: "dir", children: [
+          { id: "design-font1", name: "SourceHanSans.otf", kind: "file", size: 18 * MB, preview: { kind: "binary" } }
+        ]
+      },
+      { id: "design-license", name: "LICENSE.txt", kind: "file", size: 1.1 * 1024, preview: { kind: "text", text: "素材仅用于内部演示。" } }
+    ]
+  }
+];
+
+const jobs: Job[] = [
+  {
+    id: "job-201", kind: "extract", state: "running", phase: "extracting",
+    name: "旅行照片.7z.001", source: ["/vol1/照片/旅行照片.7z.001"], dest: null, order: 1,
+    progress: { percent: 42, bytesDone: 0.9 * GB, bytesTotal: 2.14 * GB, speedBps: 86 * MB, etaSec: 24 },
+    currentFile: "照片/IMG_0042.jpg", attempts: 1, error: null, warnings: [],
+    volumes: { isVolume: true, first: 1, total: 4, missing: [] },
+    passwordTried: 0, deleted: [], createdAt: ago(4), startedAt: ago(3), endedAt: null,
+    log: ["已归组分卷 1–4", "开始解压", "当前：照片/IMG_0042.jpg"]
+  },
+  {
+    id: "job-202", kind: "extract", state: "waiting_password", phase: "waiting_password",
+    name: "加密备份.7z", source: ["/vol2/备份/加密备份.7z.001"], dest: null, order: 2,
+    progress: null, currentFile: null, attempts: 1, error: null, warnings: [],
+    volumes: { isVolume: true, first: 1, total: 3, missing: [] },
+    passwordTried: 12, deleted: [], createdAt: ago(6), startedAt: ago(5), endedAt: null,
+    log: ["密码库尝试 12 条", "等待手动输入"]
+  },
+  {
+    id: "job-203", kind: "compress", state: "done", phase: "done",
+    name: "设计稿.zip", source: ["/vol1/设计/首页.psd", "/vol1/设计/图标.svg"], dest: "/vol1/下载/设计稿.zip", order: 3,
+    progress: { percent: 100, bytesDone: 640 * MB, bytesTotal: 640 * MB, speedBps: 0, etaSec: 0 },
+    currentFile: null, attempts: 1, error: null, warnings: [],
+    volumes: null, passwordTried: 0, deleted: [], createdAt: ago(15), startedAt: ago(14), endedAt: ago(8),
+    log: ["压缩完成", "CRC 校验通过"]
+  },
+  {
+    id: "job-204", kind: "extract", state: "failed", phase: "failed",
+    name: "坏包.zip", source: ["/vol1/下载/坏包.zip"], dest: null, order: 4,
+    progress: { percent: 67, bytesDone: 180 * MB, bytesTotal: 268 * MB, speedBps: 0, etaSec: 0 },
+    currentFile: "data/report.csv", attempts: 1,
+    error: { code: "ARCHIVE_CORRUPT", message: "压缩包数据损坏，无法继续", hint: "尝试重新下载或联系来源" },
+    warnings: [], volumes: null, passwordTried: 0, deleted: [], createdAt: ago(25), startedAt: ago(24), endedAt: ago(20),
+    log: ["解压到 67% 时 zlib 校验失败", "已删除临时目录"]
+  },
+  {
+    id: "job-205", kind: "compress", state: "queued", phase: "queued",
+    name: "项目文档.tar.zst", source: ["/vol1/项目/docs"], dest: "/vol1/下载/项目文档.tar.zst", order: 5,
+    progress: null, currentFile: null, attempts: 0, error: null, warnings: [],
+    volumes: null, passwordTried: 0, deleted: [], createdAt: ago(2), startedAt: null, endedAt: null,
+    log: ["已入队，等待空闲槽位"]
+  }
+];
+
+const vault: VaultEntry[] = [
+  { id: "vault-1", name: "家里 NAS", password: "easyzip-demo", tags: ["常用"], note: "家庭备份", createdAt: ago(60 * 24 * 9), lastUsedAt: ago(10), source: "manual" },
+  { id: "vault-2", name: "公司备份", password: "backup-2026", tags: ["工作"], note: "", createdAt: ago(60 * 24 * 3), lastUsedAt: null, source: "manual" }
+];
+
+const prefs: Prefs = {
+  theme: "light",
+  maxConcurrent: 2,
+  defaultDest: "/vol1/下载",
+  smartExtract: true,
+  fixEncoding: true
+};
+
+const context = {
+  uid: 1000,
+  username: "jeefyang",
+  isAdmin: true,
+  accessibleFolders: ["/vol1/照片", "/vol1/下载", "/vol2/备份"],
+  version: { app: "0.1.0-dev", os: "linux x86_64" },
+  warning: "演示数据：当前为 Mock 模式，未连接真实引擎"
+};
+
+const db = { inbox, jobs, vault, prefs, context };
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function nextOrder(): number {
+  return db.jobs.reduce((max, job) => Math.max(max, job.order), 0) + 1;
+}
+
+function fileName(path: string): string {
+  return path.split("/").filter(Boolean).pop() || path;
+}
+
+function parentPath(path: string): string {
+  const parts = path.split("/");
+  parts.pop();
+  return parts.join("/") || "/";
+}
+
+export function mockBootstrap(): Bootstrap {
+  return clone({ inbox: db.inbox, jobs: db.jobs, vault: db.vault, prefs: db.prefs, context: db.context });
+}
+
+export function mockCreateExtractJobs(archives: ArchiveItem[], destMode: "here" | "custom", dest: string): Job[] {
+  const created = archives.map((archive) => {
+    const order = nextOrder();
+    const job: Job = {
+      id: "job-" + (Date.now() + order),
+      kind: "extract",
+      state: "queued",
+      phase: "queued",
+      name: archive.name,
+      source: [archive.path],
+      dest: destMode === "custom" ? dest : parentPath(archive.path) + "/" + archive.name.replace(/\.(7z|zip|rar|tar|gz|bz2|xz|zst|lz4|br)(\.\d{3})?$/i, ""),
+      order,
+      progress: null,
+      currentFile: null,
+      attempts: 0,
+      error: null,
+      warnings: [],
+      volumes: archive.volumes ? { isVolume: true, first: archive.volumes.first, total: archive.volumes.total, missing: [] } : null,
+      passwordTried: 0,
+      deleted: [],
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      endedAt: null,
+      log: ["已入队"]
+    };
+    db.jobs.push(job);
+    return job;
+  });
+  return clone(created);
+}
+
+export function mockCreateCompressJob(input: CompressState): Job {
+  const order = nextOrder();
+  const name = input.name.trim() || "未命名";
+  const job: Job = {
+    id: "job-" + (Date.now() + order),
+    kind: "compress",
+    state: "queued",
+    phase: "queued",
+    name: name + "." + input.format,
+    source: [...input.sources],
+    dest: input.dest + "/" + name + "." + input.format,
+    order,
+    progress: null,
+    currentFile: null,
+    attempts: 0,
+    error: null,
+    warnings: [],
+    volumes: null,
+    passwordTried: 0,
+    deleted: [],
+    createdAt: new Date().toISOString(),
+    startedAt: null,
+    endedAt: null,
+    log: ["已入队", "格式：" + input.format, "来源 " + input.sources.length + " 个"]
+  };
+  db.jobs.push(job);
+  return clone(job);
+}
+
+export function mockCancelJob(id: string): Job | null {
+  const job = db.jobs.find((item) => item.id === id);
+  if (!job) return null;
+  job.state = "cancelled";
+  job.phase = "cancelled";
+  job.endedAt = new Date().toISOString();
+  job.log.push("用户取消");
+  return clone(job);
+}
+
+export function mockRetryJob(id: string): Job | null {
+  const job = db.jobs.find((item) => item.id === id);
+  if (!job) return null;
+  job.state = "queued";
+  job.phase = "queued";
+  job.attempts += 1;
+  job.error = null;
+  job.progress = null;
+  job.endedAt = null;
+  job.log.push("重新排队");
+  return clone(job);
+}
+
+export function mockClearFinished(): number {
+  const before = db.jobs.length;
+  db.jobs = db.jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.state));
+  return before - db.jobs.length;
+}
+
+export function mockAddVault(name: string, password: string): VaultEntry {
+  const entry: VaultEntry = {
+    id: "vault-" + Date.now(),
+    name: name.trim() || "未命名密码",
+    password,
+    tags: ["手动"],
+    note: "",
+    createdAt: new Date().toISOString(),
+    lastUsedAt: null,
+    source: "manual"
+  };
+  db.vault.push(entry);
+  return clone(entry);
+}
+
+export function mockDeleteVault(id: string): boolean {
+  const before = db.vault.length;
+  db.vault = db.vault.filter((entry) => entry.id !== id);
+  return db.vault.length !== before;
+}
+
+export function mockUpdatePrefs(patch: Partial<Prefs>): Prefs {
+  Object.assign(db.prefs, patch);
+  return clone(db.prefs);
+}
+
+export function mockJobPassword(id: string): Job | null {
+  const job = db.jobs.find((item) => item.id === id);
+  if (!job) return null;
+  job.state = "queued";
+  job.phase = "queued";
+  job.passwordTried += 1;
+  job.log.push("已提交手动密码，重新排队");
+  return clone(job);
+}
+
+export const mockSampleArchive = (): ArchiveItem => ({
+  id: "arc-added-" + Date.now(),
+  name: "新加入的压缩包.zip",
+  path: "/vol1/下载/新加入的压缩包.zip",
+  format: "zip",
+  sizeBytes: 48 * MB,
+  itemCount: 12,
+  options: { smartExtract: true, deleteSource: false, encoding: "auto" },
+  files: [
+    { id: "added-readme", name: "说明.txt", kind: "file", size: 1024, preview: { kind: "text", text: "这是一个刚加入入箱的演示压缩包。" } }
+  ]
+});
+
+export const mockFolderScan = (): ArchiveItem => ({
+  id: "arc-scan-" + Date.now(),
+  name: "扫描结果.zip",
+  path: "/vol1/照片/扫描结果.zip",
+  format: "zip",
+  sizeBytes: 96 * MB,
+  itemCount: 6,
+  options: { smartExtract: true, deleteSource: false, encoding: "auto" },
+  files: [
+    { id: "scan-file", name: "扫描说明.txt", kind: "file", size: 512, preview: { kind: "text", text: "扫描文件夹第一层中的压缩包后生成。" } }
+  ]
+});
+
+export function mockFileName(path: string): string {
+  return fileName(path);
+}

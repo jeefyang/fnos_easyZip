@@ -1,0 +1,204 @@
+import type { AppState, ArchiveItem, FileNode } from "../types";
+import { currentArchive } from "../store";
+import { allFileIds, findNode, fileSizeLabel } from "../archive";
+import {
+  encodingLabel, esc, fmtBytes, formatClass, formatLabel, icon, switchEl
+} from "../ui";
+
+function pageHead(): string {
+  return '<div class="pagehead"><div><h1>解压</h1><p>把包放进箱子，按当前包或整批解压</p></div>' +
+    '<div class="pagehead-note">智能解压 · 分卷归并 · 密码库</div></div>';
+}
+
+function emptyView(): string {
+  return pageHead() +
+    '<section class="empty">' +
+    '<div class="empty-art">' + icon("archive") + "</div>" +
+    "<h2>还没有压缩包</h2>" +
+    "<p>添加压缩包，或扫描一个文件夹。分卷包会自动归组。</p>" +
+    '<div class="empty-actions">' +
+    '<button class="btn primary" data-action="add-files">' + icon("plus") + "添加压缩包</button>" +
+    '<button class="btn" data-action="add-folder">' + icon("folder") + "扫描文件夹</button>" +
+    "</div>" +
+    '<p class="empty-hint">支持 7z / zip / rar / tar 家族，以及 gz、bz2、xz、zst、lz4、br。</p>' +
+    "</section>";
+}
+
+function inboxPanel(s: AppState): string {
+  const allSelected = s.inbox.length > 0 && s.selectedIds.length === s.inbox.length;
+  const someSelected = s.selectedIds.length > 0 && !allSelected;
+  const total = s.inbox.reduce((sum, archive) => sum + archive.sizeBytes, 0);
+  return '<section class="card inbox">' +
+    '<div class="card-h"><div><b>入箱</b> <span class="muted">' + s.inbox.length + " 个包</span></div>" +
+    '<span class="grow"></span>' +
+    '<label class="checkline"><input type="checkbox" data-action="select-all"' +
+    (allSelected ? " checked" : "") + (someSelected ? ' data-indeterminate="1"' : "") + "> 全选</label>" +
+    "</div>" +
+    '<div class="inbox-tools">' +
+    '<button class="btn small" data-action="add-files">' + icon("plus") + "添加</button>" +
+    '<button class="btn small ghost" data-action="clear-inbox">' + icon("trash") + "清空</button>" +
+    "</div>" +
+    '<div class="pkg-list">' + s.inbox.map((archive) => packageRow(s, archive)).join("") + "</div>" +
+    '<div class="inbox-foot"><span>总容量</span><b>' + fmtBytes(total) + "</b></div>" +
+    "</section>";
+}
+
+function packageRow(s: AppState, archive: ArchiveItem): string {
+  const active = s.currentId === archive.id;
+  const checked = s.selectedIds.includes(archive.id);
+  const volume = archive.volumes
+    ? '<span class="vol">卷组 ' + archive.volumes.first + "/" + archive.volumes.total + "</span>"
+    : "";
+  return '<div class="pkg' + (active ? " active" : "") + '" data-action="select-package" data-id="' + esc(archive.id) + '">' +
+    '<input class="pkg-check" type="checkbox" data-action="toggle-select" data-id="' + esc(archive.id) + '"' + (checked ? " checked" : "") + ">" +
+    '<span class="fmt ' + formatClass(archive.format) + '">' + formatLabel(archive.format) + "</span>" +
+    '<div class="pkg-body">' +
+    '<div class="pkg-name">' + esc(archive.name) + volume + "</div>" +
+    '<div class="pkg-meta">' + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项</div>" +
+    "</div></div>";
+}
+
+function packageHead(archive: ArchiveItem): string {
+  const volume = archive.volumes
+    ? '<span class="badge">卷组 ' + archive.volumes.first + "/" + archive.volumes.total + "</span>"
+    : "";
+  return '<section class="card pkg-head">' +
+    '<div class="pkg-head-main">' +
+    '<span class="fmt xl ' + formatClass(archive.format) + '">' + formatLabel(archive.format) + "</span>" +
+    '<div class="pkg-title"><h2>' + esc(archive.name) + "</h2>" +
+    '<div class="path">' + icon("folder") + esc(archive.path) + "</div></div>" +
+    "</div>" +
+    '<div class="pkg-head-meta">' + volume + "<span>" + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项</span></div>" +
+    '<div class="head-actions">' +
+    '<button class="btn small ghost" data-action="reread">' + icon("refresh") + "重读</button>" +
+    '<button class="btn small ghost" data-action="remove-current">' + icon("x") + "移除</button>" +
+    "</div></section>";
+}
+
+function treeRows(nodes: FileNode[], depth: number, selectedId: string | null): string {
+  return nodes.map((node) => {
+    const selected = selectedId === node.id;
+    const caret = node.kind === "dir" ? icon("chevronDown") : '<span class="tree-dot"></span>';
+    const size = node.kind === "file" ? '<span class="tree-size">' + fileSizeLabel(node.size) + "</span>" : "";
+    const row = '<button class="tree-row' + (selected ? " selected" : "") + '" data-action="preview-entry" data-id="' +
+      esc(node.id) + '" style="padding-left:' + (10 + depth * 15) + 'px">' + caret +
+      '<span class="tree-name">' + esc(node.name) + "</span>" + size + "</button>";
+    const children = node.children ? treeRows(node.children, depth + 1, selectedId) : "";
+    return row + children;
+  }).join("");
+}
+
+function previewPane(s: AppState, archive: ArchiveItem): string {
+  const node = findNode(archive.files, s.previewEntryId);
+  if (!node) {
+    return '<div class="preview-pane"><div class="preview-empty">' + icon("file") +
+      "<p>选择左侧文件查看内容</p><small>预览不会解压到磁盘</small></div></div>";
+  }
+  let body = '<div class="preview-empty">' + icon("file") + "<p>此文件暂不支持预览</p></div>";
+  if (node.preview?.kind === "text") {
+    body = '<pre class="preview-text">' + esc(node.preview.text || "") + "</pre>";
+  } else if (node.preview?.kind === "image") {
+    body = '<div class="preview-image">' + icon("image") + "<span>图片预览</span><small>" +
+      fileSizeLabel(node.size) + " · 骨架版显示占位</small></div>";
+  } else if (node.preview?.kind === "binary") {
+    body = '<div class="preview-empty">' + icon("image") + "<p>二进制文件</p><small>下载后可查看</small></div>";
+  }
+  return '<div class="preview-pane">' +
+    '<div class="preview-h"><div><b>' + esc(node.name) + "</b><small>" +
+    (node.kind === "dir" ? "文件夹" : fileSizeLabel(node.size)) + "</small></div></div>" + body + "</div>";
+}
+
+function filesCard(s: AppState, archive: ArchiveItem): string {
+  const selected = s.fileSelection.length;
+  const total = allFileIds(archive).length;
+  const body = '<div class="files-body' + (s.previewOpen ? "" : " solo") + '">' +
+    '<div class="tree">' + treeRows(archive.files, 0, s.previewEntryId) + "</div>" +
+    (s.previewOpen ? previewPane(s, archive) : "") + "</div>";
+  return '<section class="card files-card">' +
+    '<div class="files-bar">' +
+    '<div class="files-title">' + icon("folder") + "<b>包内文件</b>" +
+    '<span class="muted">' + total + " 项</span>" +
+    '<span class="selcount">已选 ' + selected + "</span></div>" +
+    '<div class="files-actions">' +
+    '<button class="btn small ghost" data-action="files-all">全选</button>' +
+    '<button class="btn small ghost" data-action="files-invert">反选</button>' +
+    '<button class="btn small accent-ghost" data-action="preview-toggle">' + icon("eye") +
+    "预览 " + icon("chevronDown", s.previewOpen ? "rot" : "") + "</button>" +
+    "</div></div>" + body + "</section>";
+}
+
+function scopeBatch(s: AppState, current: ArchiveItem | undefined): ArchiveItem[] {
+  if (s.scope === "current") return current ? [current] : [];
+  return s.inbox.filter((archive) => s.selectedIds.includes(archive.id));
+}
+
+function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
+  const batch = scopeBatch(s, current);
+  const smartValues = new Set(batch.map((archive) => archive.options.smartExtract));
+  const smartMixed = smartValues.size > 1;
+  const smartChecked = smartValues.size ? smartValues.has(true) : Boolean(current?.options.smartExtract);
+  const deleteValues = new Set(batch.map((archive) => archive.options.deleteSource));
+  const deleteMixed = deleteValues.size > 1;
+  const deleteChecked = deleteValues.size ? deleteValues.has(true) : Boolean(current?.options.deleteSource);
+  const encodings = [...new Set(batch.map((archive) => archive.options.encoding))];
+  const encoding = encodings.length === 1 ? encodings[0] : "";
+  const encodingChoices = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
+  const encodingOptions = (encoding ? "" : '<option value="" selected>混合（保持不变）</option>') +
+    encodingChoices.map((value) => '<option value="' + value + '"' + (encoding === value ? " selected" : "") + ">" +
+      esc(encodingLabel(value)) + "</option>").join("");
+  const destInput = s.extract.destMode === "custom"
+    ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">'
+    : '<span class="hint">单根包自动落到包旁，非单根落到 &lt;包名&gt;/</span>';
+  return '<section class="card options">' +
+    '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +
+    '<div class="scope-row"><span class="label">作用域</span><div class="segmented">' +
+    '<button class="seg' + (s.scope === "current" ? " on" : "") + '" data-action="scope" data-scope="current">当前包</button>' +
+    '<button class="seg' + (s.scope === "all" ? " on" : "") + '" data-action="scope" data-scope="all">全部 ' + batch.length + " 个</button>" +
+    "</div></div>" +
+    '<div class="dest-row"><span class="label">解压到</span><div class="segmented">' +
+    '<button class="seg' + (s.extract.destMode === "here" ? " on" : "") + '" data-action="dest-mode" data-mode="here">各包所在目录</button>' +
+    '<button class="seg' + (s.extract.destMode === "custom" ? " on" : "") + '" data-action="dest-mode" data-mode="custom">指定目录</button>' +
+    "</div>" + destInput + "</div>" +
+    '<div class="opt-grid">' +
+    '<div class="opt-row"><div class="opt-copy"><b>智能解压</b><small>识别单根目录，少套一层</small></div>' +
+    switchEl({ field: "smart", checked: smartChecked, mixed: smartMixed }) + "</div>" +
+    '<div class="opt-row"><div class="opt-copy"><b>同名冲突</b><small>不覆盖、不合并、不弹窗</small></div>' +
+    '<span class="fixed-value">自动加序号 X (2)</span></div>' +
+    '<div class="opt-row"><div class="opt-copy"><b>文件名编码</b><small>中文乱码时手动指定</small></div>' +
+    '<select class="select small-select" data-field="encoding">' + encodingOptions + "</select></div>" +
+    '<div class="opt-row"><div class="opt-copy"><b>成功后删除源包</b><small>整组源文件一起删除</small></div>' +
+    switchEl({ field: "delete", checked: deleteChecked, mixed: deleteMixed }) + "</div>" +
+    "</div>" +
+    '<div class="password-row"><div class="field"><label>本批统一密码</label>' +
+    '<input type="password" data-field="password" value="' + esc(s.extract.password) + '" placeholder="可选，先试这个密码">' +
+    "</div>" +
+    '<div class="opt-row compact"><div class="opt-copy"><b>自动尝试密码库</b><small>统一密码失败后按绑定 → 最近命中 → 库序</small></div>' +
+    switchEl({ field: "try-vault", checked: s.extract.tryVault }) + "</div></div>" +
+    "</section>";
+}
+
+function startBar(s: AppState, current: ArchiveItem | undefined): string {
+  const batch = scopeBatch(s, current);
+  const destText = s.extract.destMode === "here" ? "各包所在目录" : (s.extract.dest || "指定目录");
+  return '<div class="startbar">' +
+    '<div class="start-summary"><b>' + (batch.length ? "待解压 " + batch.length + " 个" : "先勾选要解压的包") + "</b>" +
+    "<span>并发 " + s.prefs.maxConcurrent + " · " + esc(destText) + "</span></div>" +
+    '<span class="grow"></span>' +
+    '<button class="btn primary lg" data-action="start-extract"' + (batch.length ? "" : " disabled") + ">" +
+    icon("play") + "开始解压</button></div>";
+}
+
+function workPanel(s: AppState, current: ArchiveItem | undefined): string {
+  if (!current) {
+    return '<div class="work"><section class="empty compact"><h2>选择一个包</h2><p>从左侧入箱里选一个压缩包。</p></section></div>';
+  }
+  return '<div class="work">' + packageHead(current) + filesCard(s, current) +
+    optionsCard(s, current) + startBar(s, current) + "</div>";
+}
+
+export function renderExtract(s: AppState): string {
+  if (!s.inbox.length) return '<div class="page">' + emptyView() + "</div>";
+  const current = currentArchive(s);
+  return '<div class="page">' + pageHead() +
+    '<div class="extract-layout">' + inboxPanel(s) + workPanel(s, current) + "</div></div>";
+}

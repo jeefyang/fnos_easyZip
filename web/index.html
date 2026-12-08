@@ -2,11 +2,33 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f3f5f9" />
     <title>智能解压</title>
+    <style>
+      html, body { margin: 0; min-height: 100%; background: #f3f5f9; }
+      body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; color: #1b2430; }
+      #app { min-height: 100vh; }
+      .boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #7b8494; }
+      .boot-mark { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: #fff; font-weight: 800; background: linear-gradient(135deg, #2f6bff, #82a8ff); }
+      .boot-text { font-size: 13px; }
+      .boot-fail { max-width: 560px; padding: 20px; border: 1px solid #e1e6ee; border-radius: 14px; background: #fff; color: #1b2430; }
+      .boot-fail h1 { margin: 0 0 8px; font-size: 18px; }
+      .boot-fail pre { margin: 0; white-space: pre-wrap; word-break: break-word; color: #d13b3b; font-size: 12px; }
+      @media (prefers-color-scheme: dark) {
+        html, body { background: #11141a; color: #e7eaf0; }
+        .boot-fail { background: #191d24; border-color: #2a303a; color: #e7eaf0; }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="boot">
+        <div class="boot-mark">EZ</div>
+        <div class="boot-text">正在读取本地数据…</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
