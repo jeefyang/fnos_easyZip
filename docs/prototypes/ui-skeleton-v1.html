@@ -1,0 +1,1142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>easyzip 界面骨架 · 原型 v1</title>
+<style>
+  .frame {
+    --bg:#f3f5f9; --card:#ffffff; --line:#e1e6ee; --line2:#eef1f6;
+    --ink:#1b2430; --muted:#7b8494; --soft:#f6f8fb; --accent:#2f6bff;
+    --accentweak:#eef3ff; --danger:#d13b3b; --ok:#16865a;
+  }
+  .frame.dark {
+    --bg:#11141a; --card:#191d24; --line:#2a303a; --line2:#232833;
+    --ink:#e7eaf0; --muted:#98a1ae; --soft:#20252d; --accent:#7aa2ff;
+    --accentweak:#1e2a44; --danger:#ff7b7b; --ok:#5fd3a0;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; padding:0; }
+  body {
+    background:#0e1013; color:#1b2430; font-size:13px; line-height:1.5;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  }
+  button, input, select { font:inherit; color:inherit; }
+  .proto {
+    position:sticky; top:0; z-index:80; height:52px; display:flex; align-items:center; gap:12px;
+    padding:0 18px; background:#0f1216; color:#e7eaf0; border-bottom:1px solid #232833;
+  }
+  .proto .tag { background:#2f6bff; color:#fff; border-radius:4px; padding:2px 6px; font-size:11px; letter-spacing:.04em; }
+  .proto strong { font-size:13px; font-weight:600; }
+  .proto .ver { color:#8b94a3; font-size:11px; }
+  .grow { flex:1; }
+  .plabel { color:#8b94a3; font-size:11px; }
+  .seg { display:inline-flex; border:1px solid #333a47; border-radius:7px; overflow:hidden; }
+  .seg button { background:transparent; color:#aab3c2; border:0; padding:5px 10px; font-size:12px; cursor:pointer; }
+  .seg button.on { background:#2f6bff; color:#fff; }
+  .pbtn { background:#1b1f27; color:#cfd6e2; border:1px solid #333a47; border-radius:7px; padding:5px 10px; font-size:12px; cursor:pointer; }
+  .pbtn.on { background:#2f6bff; border-color:#2f6bff; color:#fff; }
+  .stage { padding:18px; display:flex; justify-content:center; position:relative; }
+  .frame {
+    width:1280px; max-width:100%; height:800px; background:var(--bg); color:var(--ink);
+    border-radius:12px; overflow:hidden; display:flex; flex-direction:column;
+    box-shadow:0 14px 44px rgba(0,0,0,.42); position:relative;
+  }
+  .frame.narrow { width:390px; }
+  .appbar { height:54px; flex:none; display:flex; align-items:center; gap:10px; padding:0 16px; background:var(--card); border-bottom:1px solid var(--line); }
+  .applogo { width:28px; height:28px; border-radius:7px; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; }
+  .appname { font-weight:600; font-size:14px; line-height:1.25; }
+  .appsub { color:var(--muted); font-size:10px; }
+  .mini { color:var(--muted); font-size:11px; }
+  .blue { color:var(--accent); }
+  .main { flex:1; overflow-y:auto; padding:14px 18px 8px; }
+  .tabbar { flex:none; display:flex; justify-content:center; gap:4px; padding:8px 0 12px; position:relative; }
+  .tab { position:relative; border:1px solid var(--line); background:var(--card); color:var(--muted); border-radius:10px; padding:5px 20px; display:flex; flex-direction:column; align-items:center; gap:1px; font-size:11px; cursor:pointer; }
+  .tab.on { color:var(--accent); border-color:var(--accent); background:var(--accentweak); }
+  .tab svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+  .tab .nb { position:absolute; top:-5px; right:8px; background:var(--danger); color:#fff; border-radius:9px; font-size:10px; line-height:14px; padding:0 4px; }
+  .navmark { position:absolute; right:18px; top:12px; }
+  .screen { display:none; }
+  .screen.active { display:block; }
+  .pagehead { display:flex; align-items:flex-end; gap:10px; margin:2px 2px 12px; }
+  .pagehead h1 { font-size:18px; margin:0; font-weight:650; }
+  .pagehead p { margin:2px 0 0; color:var(--muted); font-size:12px; }
+  .muted { color:var(--muted); }
+  .tiny { font-size:11px; }
+  .path { color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0; }
+  .card-h { display:flex; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--line2); }
+  .card-f { display:flex; align-items:center; gap:6px; padding:9px 12px; border-top:1px solid var(--line2); flex-wrap:wrap; }
+  .pad { padding:0 12px 10px; margin:6px 0 0; }
+  .btn { border:1px solid var(--line); background:var(--card); border-radius:7px; padding:5px 10px; font-size:12px; color:var(--ink); cursor:pointer; }
+  .btn:hover { background:var(--soft); }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .btn.primary:hover { filter:brightness(.93); }
+  .btn.ghost { border-color:transparent; background:transparent; color:var(--muted); }
+  .btn.ghost:hover { background:var(--soft); color:var(--ink); }
+  .btn.sm { padding:3px 8px; font-size:11.5px; }
+  .btn.lg { padding:8px 18px; font-size:13px; font-weight:600; }
+  .btn.danger { color:var(--danger); }
+  .inp { border:1px solid var(--line); background:var(--card); border-radius:7px; padding:5px 8px; font-size:12px; min-width:0; }
+  .inp.wide { width:320px; }
+  .inp.sm { padding:3px 6px; }
+  select.inp { padding:5px 6px; }
+  .check { display:inline-flex; align-items:center; gap:5px; color:var(--ink); font-size:12px; }
+  .check.ml { margin-left:auto; }
+  .mark { display:none; width:16px; height:16px; border-radius:50%; background:#111; color:#fff; font-size:10px; line-height:16px; text-align:center; flex:none; font-weight:600; }
+  body.show-marks .mark { display:inline-block; }
+  .ph { display:inline-block; font-size:10px; line-height:16px; padding:0 5px; border-radius:4px; background:#fff7e6; border:1px solid #f3d9a6; color:#9a6400; white-space:nowrap; }
+  .hint { color:var(--muted); font-size:11px; }
+  .empty { border:1px dashed var(--line); border-radius:12px; background:var(--card); padding:44px 20px; text-align:center; }
+  .empty h2 { margin:0 0 4px; font-size:16px; }
+  .empty p { margin:8px 0; color:var(--muted); font-size:12px; }
+  .drop { border:1px dashed var(--line); border-radius:10px; padding:26px; margin:0 auto 14px; max-width:520px; color:var(--muted); background:var(--soft); }
+  .rowc { display:flex; gap:8px; justify-content:center; align-items:center; margin:10px 0; flex-wrap:wrap; }
+
+  /* extract */
+  .extract { display:grid; grid-template-columns:300px minmax(0,1fr); gap:12px; align-items:start; }
+  .inbox { display:flex; flex-direction:column; overflow:hidden; }
+  .inbox-tools { display:flex; align-items:center; gap:8px; padding:7px 12px 0; }
+  .pkg-list { display:flex; flex-direction:column; gap:6px; padding:8px 10px 10px; }
+  .pkg { display:flex; align-items:center; gap:8px; padding:7px 8px; border:1px solid var(--line); border-radius:8px; background:var(--card); cursor:pointer; }
+  .pkg.active { border-color:var(--accent); background:var(--accentweak); }
+  .pkg-name { font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pkg-meta { font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fmt { width:36px; height:36px; border-radius:8px; background:var(--accentweak); color:var(--accent); font-weight:700; font-size:9.5px; display:flex; align-items:center; justify-content:center; flex:none; letter-spacing:.02em; }
+  .fmt.sm { width:30px; height:30px; font-size:9px; border-radius:6px; }
+  .inbox-foot { border-top:1px solid var(--line2); padding:7px 12px; }
+  .work { display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .pkg-head { display:flex; align-items:center; gap:10px; padding:11px 12px; }
+  .pkg-head .fmt { width:42px; height:42px; }
+  .pkg-title { display:flex; align-items:center; gap:8px; }
+  .pkg-title h2 { margin:0; font-size:15px; font-weight:650; }
+  .pill { font-size:10px; border:1px solid var(--line); border-radius:999px; padding:1px 7px; color:var(--muted); }
+  .head-meta { color:var(--muted); font-size:11.5px; white-space:nowrap; }
+  .files-bar { display:flex; align-items:center; gap:8px; padding:8px 12px; }
+  .files-body { display:grid; grid-template-columns:minmax(0,1fr) 300px; border-top:1px solid var(--line2); }
+  .tree { padding:6px; max-height:250px; overflow:auto; font-size:12px; }
+  .trow { display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; cursor:pointer; white-space:nowrap; }
+  .trow:hover { background:var(--soft); }
+  .trow.dir { font-weight:600; }
+  .trow .sz { color:var(--muted); font-size:10.5px; margin-left:auto; }
+  .trow .tf { overflow:hidden; text-overflow:ellipsis; }
+  .caret { width:10px; display:inline-block; color:var(--muted); font-size:9px; }
+  .tgroup.closed .tchildren { display:none; }
+  .tgroup.closed .caret { transform:rotate(-90deg); }
+  .preview-pane { border-left:1px solid var(--line2); padding:9px 10px; background:var(--soft); font-size:12px; min-height:200px; }
+  .pane-h { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .pv-body { color:var(--ink); }
+  .ph-img { border:1px dashed var(--line); border-radius:8px; background:var(--card); padding:22px 10px; text-align:center; color:var(--muted); }
+  .ph-img span { display:block; font-size:11px; }
+  .ph-img b { display:block; margin-top:6px; color:var(--ink); font-size:12px; }
+  .ph-img i { display:block; width:70%; height:56px; margin:12px auto 0; background:linear-gradient(135deg,#e6ebf4,#f6f8fc); border-radius:6px; }
+  .codepre { margin:0; white-space:pre-wrap; font-size:11.5px; line-height:1.7; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px; }
+  .opts-h { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line2); }
+  .opt { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line2); }
+  .opt:last-child { border-bottom:0; }
+  .opt .fl { width:76px; color:var(--muted); flex:none; font-size:12px; }
+  .opt .grow { flex:1; }
+  .fixed { border:1px solid var(--line); background:var(--soft); border-radius:6px; padding:4px 8px; font-size:12px; }
+  .fixed.grow { flex:1; }
+  .switch { position:relative; width:34px; height:20px; display:inline-block; flex:none; }
+  .switch input { opacity:0; width:0; height:0; position:absolute; }
+  .switch span { position:absolute; inset:0; background:#cfd6e2; border-radius:10px; transition:.15s; }
+  .frame.dark .switch span { background:#3a4250; }
+  .switch span:before { content:""; position:absolute; width:16px; height:16px; left:2px; top:2px; border-radius:50%; background:#fff; transition:.15s; }
+  .switch input:checked + span { background:var(--accent); }
+  .switch input:indeterminate + span { background:var(--accent); opacity:.55; }
+  .switch input:indeterminate + span:before { transform:translateX(7px); }
+  .switch input:checked + span:before { transform:translateX(14px); }
+  .switch input:disabled + span { opacity:.45; }
+  .startbar { position:sticky; bottom:0; display:flex; align-items:center; gap:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; box-shadow:0 -4px 14px rgba(17,24,39,.06); z-index:5; }
+  .sb-l { font-size:12px; }
+
+  /* extras for V2 */
+  .extract.v2 { display:flex; flex-direction:column; align-items:stretch; }
+  .extract.v2 .inbox { width:auto; }
+  .extract.v2 .work { min-height:0; }
+  .extract.v2 .pkg-list { flex-direction:row; overflow-x:auto; padding-bottom:8px; }
+  .extract.v2 .pkg { min-width:246px; }
+  .extract.v2 .inbox-foot { display:none; }
+
+  /* queue */
+  .chips { display:flex; gap:6px; margin:0 2px 10px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--line); background:var(--card); border-radius:999px; padding:4px 10px; font-size:12px; color:var(--muted); cursor:pointer; }
+  .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .job { display:flex; align-items:flex-start; gap:10px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px; }
+  .job.failed { border-color:#f0cfcf; }
+  .frame.dark .job.failed { border-color:#5a2b2b; }
+  .job-ic { width:40px; height:40px; border-radius:8px; background:var(--accentweak); color:var(--accent); font-size:11px; display:flex; align-items:center; justify-content:center; flex:none; }
+  .job-ic.c { background:#eaf7ef; color:#16865a; }
+  .frame.dark .job-ic.c { background:#143226; color:#5fd3a0; }
+  .job-main { flex:1; min-width:0; }
+  .job-top { display:flex; align-items:center; gap:8px; }
+  .job-top b { font-size:13px; }
+  .job-sub { color:var(--muted); font-size:11.5px; }
+  .state { font-size:10.5px; border-radius:999px; padding:1px 7px; border:1px solid var(--line); color:var(--muted); }
+  .state.run { color:var(--accent); border-color:var(--accent); }
+  .state.ok { color:var(--ok); border-color:var(--ok); }
+  .state.err { color:var(--danger); border-color:var(--danger); }
+  .state.wait { color:#a86800; border-color:#e3bd77; }
+  .bar { height:6px; background:var(--line2); border-radius:3px; overflow:hidden; margin-top:7px; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .job.failed .bar i { background:var(--danger); }
+  .job-acts { display:flex; align-items:center; gap:4px; flex:none; }
+  .job-err { margin-top:5px; font-size:11.5px; color:var(--danger); }
+  .pw { display:flex; gap:6px; margin-top:7px; }
+  .pw input { width:190px; }
+
+  /* compress */
+  .cols { display:grid; grid-template-columns:380px minmax(0,1fr); gap:12px; align-items:start; }
+  .cols.settings { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  .col-stack { display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .src-list { display:flex; flex-direction:column; gap:6px; padding:8px 10px; }
+  .src { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:8px; padding:7px 8px; }
+  .src .fic { font-size:9px; color:var(--muted); border:1px solid var(--line); border-radius:4px; padding:1px 4px; flex:none; }
+  .src .x { border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:14px; line-height:1; }
+  .seg2 { display:inline-flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; flex-wrap:wrap; }
+  .seg2 button { border:0; background:var(--card); color:var(--muted); padding:4px 9px; font-size:11.5px; cursor:pointer; border-right:1px solid var(--line); }
+  .seg2 button:last-child { border-right:0; }
+  .seg2 button.on { background:var(--accent); color:#fff; }
+  .adv summary { cursor:pointer; color:var(--muted); font-size:12px; }
+  .adv-body { margin-top:6px; font-size:11.5px; color:var(--muted); }
+  .badges { display:flex; gap:4px; flex-wrap:wrap; }
+  .badges span { border:1px solid var(--line); border-radius:5px; padding:1px 6px; font-size:11px; color:var(--muted); }
+  .vault { display:flex; align-items:center; gap:8px; flex:1; min-width:0; }
+  .vault .mask { letter-spacing:.12em; color:var(--muted); }
+  .about-top { display:flex; align-items:center; gap:10px; padding:12px; border-bottom:1px solid var(--line2); }
+  .about-logo { width:40px; height:40px; border-radius:9px; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; }
+
+  /* narrow */
+  .frame.narrow .main { padding:12px; }
+  .frame.narrow .extract, .frame.narrow .extract.v2 { display:flex; flex-direction:column; align-items:stretch; min-height:0; }
+  .frame.narrow .inbox { width:auto; }
+  .frame.narrow .work { min-height:0; }
+  .frame.narrow .pkg-list { flex-direction:column; overflow:visible; padding-bottom:6px; }
+  .frame.narrow .pkg { min-width:0; }
+  .frame.narrow .inbox-foot { display:none; }
+  .frame.narrow .cols, .frame.narrow .cols.settings { grid-template-columns:1fr; }
+  .frame.narrow .files-body { grid-template-columns:1fr; }
+  .frame.narrow .preview-pane { border-left:0; border-top:1px solid var(--line2); min-height:120px; }
+  .frame.narrow .pagehead { flex-wrap:wrap; align-items:flex-start; }
+  .frame.narrow .pagehead > div:first-child { flex:1 1 100%; }
+  .frame.narrow .pkg-head, .frame.narrow .files-bar { flex-wrap:wrap; }
+  .frame.narrow .opt { flex-wrap:wrap; }
+  .frame.narrow .opt .fl { width:70px; }
+  .frame.narrow .job { flex-wrap:wrap; }
+  .frame.narrow .startbar { position:static; flex-wrap:wrap; margin-top:0; }
+  .frame.narrow .tab { padding:5px 12px; }
+  .frame.narrow .pkg-title h2 { font-size:14px; }
+  .frame.narrow .head-meta { display:none; }
+
+  .toast { position:absolute; left:50%; bottom:86px; transform:translateX(-50%) translateY(8px); background:#111827; color:#fff; font-size:12px; padding:7px 14px; border-radius:8px; opacity:0; pointer-events:none; transition:.2s; z-index:40; max-width:80%; }
+  .toast.on { opacity:.96; transform:translateX(-50%) translateY(0); }
+
+  /* drawer */
+  .drawer { position:fixed; right:18px; top:66px; width:390px; max-height:calc(100vh - 90px); overflow:auto; background:#fff; color:#1b2430; border-radius:12px; box-shadow:0 16px 48px rgba(0,0,0,.35); padding:14px 16px; display:none; z-index:90; font-size:12.5px; }
+  .drawer.open { display:block; }
+  .drawer-h { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .drawer h3 { margin:0; font-size:14px; }
+  .drawer ol { padding-left:18px; margin:8px 0; }
+  .drawer li { margin-bottom:9px; }
+  .drawer li p { margin:2px 0 0; color:#5b6575; font-size:12px; }
+  .drawer .drawer-f { border-top:1px solid #e5e9f0; padding-top:9px; margin-top:4px; }
+  .drawer code { background:#f3f5f9; border:1px solid #e5e9f0; border-radius:4px; padding:1px 5px; font-size:11px; }
+  .drawer .muted { color:#7b8494; }
+  .warnline { color:var(--danger); font-size:11.5px; }
+  #destPath[hidden], #destPick[hidden], #delWarn[hidden] { display:none; }
+  #scopeSeg button, #destSeg button { white-space:nowrap; }
+  #pwInput { width:200px; }
+  .mixbadge { font-size:10px; line-height:16px; padding:0 5px; border-radius:4px; border:1px dashed var(--accent); color:var(--accent); }
+  .mixbadge[hidden] { display:none; }
+  .frame.narrow .opt { flex-wrap:wrap; }
+</style>
+</head>
+<body class="show-marks">
+<div class="proto">
+  <span class="tag">原型</span>
+  <strong>easyzip 界面骨架</strong>
+  <span class="ver">v1 · 2026-12-08 · 粗线框 · 批量选项已并入（#19）</span>
+  <span class="grow"></span>
+  <span class="plabel">解压页布局</span>
+  <span class="seg" id="variantSeg">
+    <button data-variant="v1" class="on">V1 左箱右台</button>
+    <button data-variant="v2">V2 上箱下台（未选）</button>
+  </span>
+  <button class="pbtn" id="narrowBtn">窄屏 390</button>
+  <button class="pbtn on" id="marksBtn">标注</button>
+  <button class="pbtn" id="drawerBtn">决策点 6</button>
+</div>
+
+<div class="stage" id="stage">
+  <div class="frame" id="frame">
+    <header class="appbar">
+      <div class="applogo">EZ</div>
+      <div>
+        <div class="appname">智能解压</div>
+        <div class="appsub">界面骨架 · 非最终视觉</div>
+      </div>
+      <span class="grow"></span>
+      <button class="btn ghost sm" id="themeBtn">深色</button>
+      <span class="mini">队列 <b class="blue" id="appCount">3</b></span>
+    </header>
+
+    <main class="main" id="main">
+      <section class="screen active" data-screen="extract">
+        <div class="pagehead">
+          <div><h1>解压</h1><p>一个包或一组分卷 = 一条任务；勾选多个就是批量。点「开始解压」才进队列。</p></div>
+          <span class="grow"></span>
+          <button class="btn" id="scanBtn">扫描文件夹</button>
+          <button class="btn primary" id="openBtn">打开压缩包</button>
+        </div>
+
+        <div class="empty" id="extractEmpty" style="display:none">
+          <div class="drop">把压缩包拖到这里，或 <button class="btn sm" id="emptyPick">选择文件</button></div>
+          <div class="rowc">
+            <button class="btn primary">打开压缩包</button>
+            <button class="btn">扫描文件夹</button>
+          </div>
+          <div class="rowc">
+            <input class="inp wide" placeholder="粘贴压缩包路径，例如 /vol2/1000/下载/a.7z.001">
+            <button class="btn">打开</button>
+          </div>
+          <p>扫描文件夹只取第一层；.001 / .z01 / .part1 会自动归并成一条。</p>
+          <button class="btn ghost" id="loadDemo">载入示例</button>
+        </div>
+
+        <div class="extract" id="extractGrid">
+          <aside class="inbox card">
+            <div class="card-h">
+              <span class="mark">①</span>
+              <b>入箱</b>
+              <span class="muted tiny" id="inboxCount">3 个包 · 4.6 GB</span>
+              <span class="grow"></span>
+              <button class="btn ghost sm" id="addPkg">＋ 添加</button>
+              <button class="btn ghost sm" id="clearInbox">清空</button>
+            </div>
+            <div class="inbox-tools">
+              <label class="check"><input type="checkbox" id="allChk" checked> 全选</label>
+              <span class="tiny muted">拖拽可排序</span>
+            </div>
+            <div class="pkg-list" id="pkgList"></div>
+            <div class="inbox-foot">
+              <span class="tiny muted">单包和多包同屏：勾 1 个是单包，勾多个就是批量。</span>
+            </div>
+          </aside>
+
+          <section class="work">
+            <div class="card pkg-head">
+              <div class="fmt" id="dBadge">7Z</div>
+              <div style="min-width:0">
+                <div class="pkg-title"><h2 id="dName">photos-2024.7z.001</h2><span class="pill" id="dVols">卷组 4/4</span></div>
+                <div class="path" id="dPath">/vol2/1000/下载/photos-2024.7z.001</div>
+              </div>
+              <span class="grow"></span>
+              <span class="head-meta" id="dMeta">1.8 GB · 132 项</span>
+              <button class="btn ghost sm" id="rereadBtn">重读</button>
+              <button class="btn ghost sm" id="removePkgBtn">移除</button>
+            </div>
+
+            <div class="card files">
+              <div class="files-bar">
+                <span class="mark">②</span>
+                <b>包内文件</b>
+                <span class="muted tiny" id="entryCount">132 项 · 1.8 GB</span>
+                <span class="grow"></span>
+                <button class="btn ghost sm" id="entryAll">全选/反选</button>
+                <button class="btn sm" id="previewToggle" aria-expanded="false">预览 ▾</button>
+              </div>
+              <div class="files-body" id="filesBody" style="display:none">
+                <div class="tree" id="tree"></div>
+                <div class="preview-pane">
+                  <div class="pane-h"><b id="pvName">预览</b><span class="muted tiny">单击左侧文件</span></div>
+                  <div class="pv-body" id="pvBody"><p class="muted" style="margin:0">展开后点一个文件，这里显示内容预览。</p></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card opts">
+              <div class="opts-h">
+                <b>解压选项</b>
+                <span class="grow"></span>
+                <div class="seg2" id="scopeSeg" role="group" aria-label="选项作用范围">
+                  <button type="button" data-scope="one">当前包</button>
+                  <button type="button" data-scope="all" class="on">全部 <span id="applyCount">3</span> 个包</button>
+                </div>
+              </div>
+              <div class="opt"><span class="fl">解压到</span>
+                <div class="seg2" id="destSeg" role="group" aria-label="解压目标目录">
+                  <button type="button" data-dest="here" class="on">各包所在目录</button>
+                  <button type="button" data-dest="custom">指定目录</button>
+                </div>
+                <input class="inp" id="destPath" type="text" value="/vol1/1000/媒体" spellcheck="false" hidden>
+                <button class="btn ghost sm" id="destPick" hidden>选择…</button>
+                <span class="hint" id="destHint">默认落在每个包旁边</span>
+              </div>
+              <div class="opt"><span class="fl">智能解压</span><label class="switch"><input type="checkbox" data-opt="smart" checked><span></span></label><span class="mixbadge" id="mixBadge" hidden>混合</span><span class="hint">只有一个顶层目录就直接铺开，否则建「包名/」</span></div>
+              <div class="opt"><span class="fl">同名冲突</span><div class="fixed">自动加序号 X (2)</div><span class="hint">不合并、不覆盖、不弹窗</span></div>
+              <div class="opt"><span class="fl">密码</span><input class="inp" id="pwInput" type="password" placeholder="统一密码（可选）" autocomplete="off"><button class="btn ghost sm" id="pwShow" aria-pressed="false">显示</button><label class="check"><input type="checkbox" data-opt="vault" checked> 密码库自动尝试</label><span class="ph" id="pwScope">统一用于 3 个包</span></div>
+              <div class="opt"><span class="fl">中文文件名</span><label class="switch"><input type="checkbox" checked><span></span></label><span class="hint">GBK / Big5 乱码修复</span><span class="ph">占位 · 票 #12</span></div>
+              <div class="opt"><span class="fl">删源</span><label class="switch"><input type="checkbox" id="delSrc" data-opt="del"><span></span></label><span class="hint">成功后删除压缩包 · 仅成功且无警告的包</span><span class="warnline" id="delWarn" hidden>勾选后弹一次确认：整组一起删</span></div>
+            </div>
+
+            <div class="startbar">
+              <div class="sb-l"><b id="startCount">3</b> 个包待解压 <span class="muted">· 并发 <b id="sbConc">2</b> · 落点：<b id="sbDest">各包所在目录</b></span></div>
+              <span class="grow"></span>
+              <button class="btn primary lg" id="startBtn">开始解压（3）</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="compress">
+        <div class="pagehead">
+          <div><h1>压缩</h1><p>来源在左，选项在右；开始按钮固定贴底。</p></div>
+        </div>
+        <div class="cols">
+          <div class="card">
+            <div class="card-h"><span class="mark">③</span><b>来源</b><span class="muted tiny">2 项 · 1.2 GB</span></div>
+            <div class="src-list">
+              <div class="src"><span class="fic">DIR</span><div style="min-width:0;flex:1"><b>旅行照片</b><div class="path">/vol2/1000/照片/旅行照片</div></div><span class="muted tiny">1.1 GB</span><button class="x">×</button></div>
+              <div class="src"><span class="fic">FILE</span><div style="min-width:0;flex:1"><b>说明.docx</b><div class="path">/vol2/1000/文档/说明.docx</div></div><span class="muted tiny">24 KB</span><button class="x">×</button></div>
+            </div>
+            <div class="card-f">
+              <button class="btn sm">添加文件</button>
+              <button class="btn sm">添加文件夹</button>
+              <button class="btn ghost sm">清空</button>
+              <label class="check ml"><input type="checkbox"> 每个来源单独打包</label>
+            </div>
+            <p class="hint pad">也可从飞牛文件管理「右键 → 压缩」带过来。</p>
+          </div>
+          <div class="col-stack">
+            <div class="card">
+              <div class="card-h"><b>压缩文件</b></div>
+              <div class="opt"><span class="fl">文件名</span><input class="inp grow" id="zipName" value="旅行照片-2026-12-08"><span class="muted tiny" id="zipExt">.7z</span></div>
+              <div class="opt"><span class="fl">格式</span>
+                <div class="seg2" id="fmtSeg">
+                  <button class="on" data-fmt="7z">7z</button>
+                  <button data-fmt="zip">zip</button>
+                  <button data-fmt="tar">tar</button>
+                  <button data-fmt="tar.gz">tar.gz</button>
+                  <button data-fmt="tar.zst">tar.zst</button>
+                  <button data-fmt="more">更多…</button>
+                </div>
+              </div>
+              <div class="opt"><span class="fl">压缩率</span><select class="inp"><option>仅存储（最快）</option><option>最快</option><option>快速</option><option selected>标准</option><option>强力</option><option>最大压缩</option></select></div>
+              <div class="opt"><span class="fl">高级</span><details class="adv"><summary>方法 / 字典 / 固实（默认已够用）</summary><div class="adv-body">方法 LZMA2 · 字典 自动 · 固实压缩 开</div></details></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><b>加密与分卷</b></div>
+              <div class="opt"><span class="fl">密码</span><input class="inp grow" type="password" placeholder="留空则不加密"><label class="check"><input type="checkbox"> 显示</label></div>
+              <div class="opt"><span class="fl">文件名加密</span><label class="switch"><input type="checkbox" id="nameEnc"><span></span></label><span class="hint">仅 7z 支持</span><span class="ph">占位 · 票 #14</span></div>
+              <div class="opt"><span class="fl">分卷</span><select class="inp"><option selected>不分卷</option><option>30 MB</option><option>100 MB</option><option>700 MB</option><option>2 GB</option><option>自定义…</option></select></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><b>输出</b></div>
+              <div class="opt"><span class="fl">保存到</span><input class="inp grow" id="compDest" value="/vol2/1000/照片"><button class="btn sm">选择</button></div>
+              <div class="opt"><span class="fl">完成后</span><label class="check"><input type="checkbox" checked> 测试压缩包完整性</label><label class="check"><input type="checkbox"> 成功后删除来源</label><span class="ph">占位</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="startbar" style="margin-top:10px">
+          <span class="sb-l">2 个来源 · 预计 1.2 GB</span>
+          <span class="grow"></span>
+          <button class="btn primary lg" id="startCompressBtn">开始压缩</button>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="queue">
+        <div class="pagehead">
+          <div><h1>队列 <span class="mark">④</span></h1><p>入箱里的包点「开始」后进这里；解压与压缩共用一页，不另设「任务」tab。</p></div>
+          <span class="grow"></span>
+          <span class="muted tiny">并发</span>
+          <select class="inp sm" id="qConc"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
+          <button class="btn ghost sm" id="clearDone">清空已完成</button>
+        </div>
+        <div class="chips" id="jobChips"></div>
+        <div class="joblist" id="jobList"></div>
+        <div class="empty" id="queueEmpty" style="display:none">
+          <h2>队列是空的</h2>
+          <p>去「解压」或「压缩」把任务加进来。</p>
+        </div>
+      </section>
+
+      <section class="screen" data-screen="settings">
+        <div class="pagehead"><div><h1>设置</h1><p>左：常规与安全；右：关于与设备。设置项即改即存。</p></div></div>
+        <div class="cols settings">
+          <div class="col-stack">
+            <div class="card">
+              <div class="card-h"><b>常规</b></div>
+              <div class="opt"><span class="fl">主题</span><div class="seg2" id="themeSeg"><button class="on" data-theme="light">浅色</button><button data-theme="dark">深色</button></div><span class="hint">原型里会真的切</span></div>
+              <div class="opt"><span class="fl">最大并发</span><select class="inp"><option>1</option><option selected>2</option><option>3</option><option>4</option></select><span class="hint">同时执行的解压与压缩上限</span></div>
+              <div class="opt"><span class="fl">默认解压位置</span><div class="fixed grow">压缩包所在目录 <span class="muted">· 不可改</span></div></div>
+              <div class="opt"><span class="fl">智能解压</span><label class="switch"><input type="checkbox" checked><span></span></label><span class="hint">新任务默认开</span></div>
+              <div class="opt"><span class="fl">中文文件名</span><label class="switch"><input type="checkbox" checked><span></span></label><span class="hint">GBK / Big5 修复</span><span class="ph">占位 · 票 #12</span></div>
+              <div class="card-f"><button class="btn sm">下载诊断报告</button></div>
+            </div>
+            <div class="card">
+              <div class="card-h"><b>密码库</b><span class="muted tiny">AES-256-GCM · 本机</span></div>
+              <div class="opt"><span class="fl">已保存</span><div class="vault"><span>NAS-WiFi</span><span class="mask">••••••</span><button class="btn ghost sm">显示</button><button class="btn ghost sm">删除</button></div></div>
+              <div class="opt"><span class="fl">新增</span><input class="inp" placeholder="标签" style="width:110px"><input class="inp" type="password" placeholder="密码" style="width:130px"><button class="btn sm">保存</button></div>
+              <p class="hint pad">前端只显示掩码；解压时只提供「自动尝试」。</p>
+            </div>
+            <div class="card">
+              <div class="card-h"><b>已授权目录</b></div>
+              <div class="opt"><span class="fl">目录</span><div class="vault"><span class="path">/vol2/1000</span><span class="muted tiny">读写</span></div></div>
+              <div class="opt"><span class="fl"></span><div class="vault"><span class="path">/vol1/1000/备份</span><span class="muted tiny">读写</span></div></div>
+              <div class="opt"><button class="btn sm">新增授权目录</button></div>
+            </div>
+          </div>
+          <div class="col-stack">
+            <div class="card">
+              <div class="card-h"><b>关于</b></div>
+              <div class="about-top">
+                <div class="about-logo">EZ</div>
+                <div><b>智能解压</b><div class="muted tiny">easyzip · v0.0.0-prototype</div></div>
+              </div>
+              <div class="opt"><button class="btn sm">检查更新</button><span class="muted tiny">原型不联网</span></div>
+              <div class="opt"><span class="fl">运行</span><span class="tiny">飞牛 NAS · x86_64 · 10 核 · 全部本机执行</span></div>
+              <div class="opt"><span class="fl">支持格式</span><div class="badges"><span>7z</span><span>zip</span><span>rar</span><span>tar.*</span><span>zst</span><span>+40</span></div></div>
+              <p class="hint pad">版式参照 100zip v0.5.23 截图；不复制其代码、图标与文案。</p>
+            </div>
+            <div class="card">
+              <div class="card-h"><b>数据</b></div>
+              <div class="opt"><span class="fl">队列与历史</span><span class="muted tiny">保存在本机，按用户隔离</span></div>
+              <div class="opt"><span class="fl">清理</span><button class="btn ghost sm">清空已完成任务</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabbar" id="tabbar">
+      <span class="mark navmark">⑤</span>
+      <button class="tab on" data-go="extract">
+        <svg viewBox="0 0 24 24"><path d="M12 3v10m0 0 4-4m-4 4-4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+        <span>解压</span>
+      </button>
+      <button class="tab" data-go="compress">
+        <svg viewBox="0 0 24 24"><path d="M12 21V11m0 0 4 4m-4-4-4 4"/><path d="M4 9V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/></svg>
+        <span>压缩</span>
+      </button>
+      <button class="tab" data-go="queue">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><path d="m17 16 2 2 3-4"/></svg>
+        <span>队列</span>
+        <span class="nb" id="navBadge">3</span>
+      </button>
+      <button class="tab" data-go="settings">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <aside class="drawer" id="drawer">
+    <div class="drawer-h"><h3>定版 V1 · 2026-12-08 已点头 · #19 批量选项</h3><span class="grow"></span><button class="btn ghost sm" id="drawerClose">关闭</button></div>
+    <ol>
+      <li><b>解压页四块怎么摆</b><p>采用 V1 左箱右台：入箱 / 当前包 / 选项 / 开始。V2 上箱下台只作对照，不算数。</p></li>
+      <li><b>批量与单包同屏吗</b><p>同屏。单包 = 入箱 1 行；批量 = 勾多行 +「应用到全部」。不设「批量」tab。</p></li>
+      <li><b>预览折叠后按钮放哪</b><p>收成一行：全选/反选、预览 ▾ 留在行右侧；展开后同一行再出现搜索与收起。</p></li>
+      <li><b>压缩页字段怎么排</b><p>左来源右选项；选项按「压缩文件 → 加密与分卷 → 输出」三组；开始贴底。</p></li>
+      <li><b>任务页与队列什么关系</b><p>合成一页「队列」：运行中 + 历史 + 压缩任务；底部只留 4 个 tab。</p></li>
+      <li><b>批量选项怎么算（#19）</b><p>作用范围用顶部「当前包 / 全部 N 个」切换，混合态显示「混合」；指定目录直接替换包所在目录；密码先试统一密码，失败再按 绑定 → 最近命中 → 库序；删源默认关，勾选确认一次，成功才删。</p></li>
+    </ol>
+    <div class="drawer-f">
+      <b>演示参数</b><br>
+      <code>?variant=v2&amp;screen=queue&amp;narrow=1</code>
+      <p class="muted" style="margin:6px 0 0">screen=extract|compress|queue|settings · variant=v1|v2 · narrow=1 · dark=1 · marks=0 · empty=1 · demo=running</p>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var q = function (s, r) { return (r || document).querySelector(s); };
+  var qa = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var esc = function (s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  };
+
+  var PKGS = [
+    { id: 'p1', name: 'photos-2024.7z.001', dir: '/vol2/1000/下载', fmt: '7Z', vols: 4, size: '1.8 GB', entries: 132, note: '卷组 4/4', checked: true },
+    { id: 'p2', name: '电影合集.zip', dir: '/vol2/1000/下载', fmt: 'ZIP', vols: 1, size: '2.4 GB', entries: 26, note: '单包', checked: true },
+    { id: 'p3', name: '备份.tar.gz', dir: '/vol1/1000/备份', fmt: 'TAR.GZ', vols: 1, size: '420 MB', entries: 512, note: '单包 · 加密', checked: true }
+  ];
+
+  var TREES = {
+    p1: [
+      { n: '2024', d: 1, c: [
+        { n: '旅行', d: 1, c: [
+          { n: 'IMG_0001.jpg', s: '3.2 MB', k: 'img' },
+          { n: 'IMG_0002.jpg', s: '3.1 MB', k: 'img' },
+          { n: 'IMG_0003.jpg', s: '2.9 MB', k: 'img' }
+        ] },
+        { n: '截图', d: 1, c: [
+          { n: 'shot-01.png', s: '820 KB', k: 'img' },
+          { n: 'shot-02.png', s: '760 KB', k: 'img' }
+        ] }
+      ] },
+      { n: '说明.txt', s: '2 KB', k: 'txt' }
+    ],
+    p2: [
+      { n: '电影', d: 1, c: [
+        { n: '正片.mkv', s: '2.1 GB', k: 'vid' },
+        { n: 'poster.jpg', s: '640 KB', k: 'img' }
+      ] },
+      { n: '字幕', d: 1, c: [
+        { n: 'chs.srt', s: '48 KB', k: 'txt' },
+        { n: 'eng.srt', s: '52 KB', k: 'txt' }
+      ] }
+    ],
+    p3: [
+      { n: 'etc', d: 1, c: [{ n: 'config.yaml', s: '3 KB', k: 'txt' }] },
+      { n: 'home', d: 1, c: [{ n: 'data.db', s: '380 MB', k: 'txt' }] },
+      { n: '备份说明.md', s: '1 KB', k: 'txt' }
+    ]
+  };
+
+  var state = {
+    variant: 'v1',
+    screen: 'extract',
+    active: 'p1',
+    inbox: PKGS.map(function (p) {
+      return { id: p.id, name: p.name, dir: p.dir, fmt: p.fmt, vols: p.vols, size: p.size, entries: p.entries, note: p.note, checked: true };
+    }),
+    jobs: [
+      { id: 'j1', kind: 'extract', name: '旧备份.zip', dir: '/vol2/1000/下载', size: '860 MB', status: 'done', progress: 100, note: '用时 41 秒', time: '2026-12-07 22:14' },
+      { id: 'j2', kind: 'extract', name: '剧集.7z.001', dir: '/vol2/1000/下载', size: '4.1 GB', status: 'failed', progress: 63, note: '缺少分卷 剧集.7z.003', time: '2026-12-07 21:40' },
+      { id: 'j3', kind: 'compress', name: '相册-2026-12-07.zip', dir: '/vol2/1000/照片', size: '1.2 GB', status: 'done', progress: 100, note: '用时 2 分 08 秒', time: '2026-12-07 21:02' }
+    ],
+    filter: 'all',
+    timer: null
+  };
+
+  function toast(msg) {
+    var t = q('#toast');
+    t.textContent = msg;
+    t.classList.add('on');
+    clearTimeout(t._h);
+    t._h = setTimeout(function () { t.classList.remove('on'); }, 2400);
+  }
+
+  function findPkg(id) {
+    return state.inbox.filter(function (p) { return p.id === id; })[0];
+  }
+
+  function checkedPkgs() {
+    return state.inbox.filter(function (p) { return p.checked; });
+  }
+
+  function updateStartbar() {
+    var n = checkedPkgs().length;
+    q('#startCount').textContent = n;
+    q('#applyCount').textContent = n;
+    q('#startBtn').textContent = '开始解压（' + n + '）';
+    q('#startBtn').disabled = !n;
+  }
+
+  function renderInbox() {
+    var list = q('#pkgList');
+    if (!state.inbox.length) {
+      q('#extractGrid').style.display = 'none';
+      q('#extractEmpty').style.display = 'block';
+      return;
+    }
+    q('#extractGrid').style.display = '';
+    q('#extractEmpty').style.display = 'none';
+    list.innerHTML = state.inbox.map(function (p) {
+      return '<div class="pkg' + (p.id === state.active ? ' active' : '') + '" data-id="' + p.id + '">' +
+        '<input type="checkbox" class="pk" data-id="' + p.id + '"' + (p.checked ? ' checked' : '') + '>' +
+        '<div class="fmt sm">' + p.fmt + '</div>' +
+        '<div style="min-width:0"><div class="pkg-name">' + esc(p.name) + '</div>' +
+        '<div class="pkg-meta">' + esc(p.note) + ' · ' + p.size + '</div></div>' +
+        '</div>';
+    }).join('');
+    var total = state.inbox.reduce(function (a, p) { var n = parseFloat(p.size) || 0; if (p.size.indexOf('MB') >= 0) n = n / 1024; return a + n; }, 0);
+    q('#inboxCount').textContent = state.inbox.length + ' 个包 · ' + total.toFixed(1) + ' GB';
+    q('#allChk').checked = state.inbox.length > 0 && checkedPkgs().length === state.inbox.length;
+    updateStartbar();
+  }
+
+  function treeHTML(nodes, d) {
+    return nodes.map(function (n) {
+      if (n.d) {
+        return '<div class="tgroup"><div class="trow dir" style="padding-left:' + (4 + d * 14) + 'px">' +
+          '<span class="caret">▾</span><span class="tf">' + esc(n.n) + '</span></div>' +
+          '<div class="tchildren">' + treeHTML(n.c, d + 1) + '</div></div>';
+      }
+      return '<div class="trow file" style="padding-left:' + (18 + d * 14) + 'px" data-file="' + esc(n.n) + '" data-kind="' + (n.k || 'txt') + '">' +
+        '<input type="checkbox" class="tck" checked><span class="tf">' + esc(n.n) + '</span>' +
+        '<span class="sz">' + esc(n.s || '') + '</span></div>';
+    }).join('');
+  }
+
+  function renderDetail() {
+    var p = findPkg(state.active);
+    if (!p) {
+      p = state.inbox[0];
+      state.active = p ? p.id : null;
+    }
+    if (!p) return;
+    q('#dName').textContent = p.name;
+    q('#dPath').textContent = p.dir + '/' + p.name;
+    q('#dBadge').textContent = p.fmt;
+    q('#dVols').textContent = p.vols > 1 ? '卷组 ' + p.vols + '/' + p.vols : '单包';
+    q('#dMeta').textContent = p.size + ' · ' + p.entries + ' 项';
+    q('#entryCount').textContent = p.entries + ' 项 · ' + p.size;
+    q('#tree').innerHTML = treeHTML(TREES[p.id] || TREES.p1, 0);
+    q('#pvName').textContent = '预览';
+    q('#pvBody').innerHTML = '<p class="muted" style="margin:0">展开后点一个文件，这里显示内容预览。</p>';
+  }
+
+  function openPreview(name, kind) {
+    q('#pvName').textContent = name;
+    var body = q('#pvBody');
+    if (kind === 'img') {
+      body.innerHTML = '<div class="ph-img"><span>图片预览</span><b>' + esc(name) + '</b><i></i></div>';
+    } else if (kind === 'vid') {
+      body.innerHTML = '<div class="ph-img"><span>视频预览</span><b>' + esc(name) + '</b><i style="height:90px"></i></div>';
+    } else {
+      body.innerHTML = '<pre class="codepre">' + esc(name) + '<br><br>第一行示例内容<br>第二行示例内容<br>第三行示例内容</pre>';
+    }
+  }
+
+  function stateBadge(j) {
+    var map = {
+      running: ['运行中', 'run'], queued: ['排队中', ''], paused: ['已暂停', ''],
+      waiting: ['等待密码', 'wait'], done: ['已完成', 'ok'], failed: ['失败', 'err']
+    };
+    var m = map[j.status] || ['', ''];
+    return '<span class="state ' + m[1] + '">' + m[0] + '</span>';
+  }
+
+  function jobActions(j) {
+    var b = function (act, label, cls) {
+      return '<button class="btn ' + (cls || 'ghost') + ' sm" data-act="' + act + '" data-id="' + j.id + '">' + label + '</button>';
+    };
+    if (j.status === 'running') return b('pause', '暂停', '') + b('cancel', '取消') + b('detail', '详情');
+    if (j.status === 'paused') return b('resume', '继续', '') + b('cancel', '取消');
+    if (j.status === 'queued') return b('cancel', '取消') + b('detail', '详情');
+    if (j.status === 'waiting') return b('cancel', '取消');
+    if (j.status === 'done') return b('open', '打开目录', '') + b('del', '删除源包') + b('detail', '详情');
+    return b('retry', '重试', '') + b('detail', '详情') + b('log', '日志');
+  }
+
+  function jobCard(j) {
+    var sub = j.status === 'done'
+      ? ('→ ' + esc(j.dir) + ' · ' + esc(j.note || '') + ' · ' + esc(j.time || ''))
+      : j.status === 'failed'
+        ? ('→ ' + esc(j.dir) + ' · 已解压 ' + j.progress + '%')
+        : j.status === 'waiting'
+          ? ('→ ' + esc(j.dir) + ' · 加密包需要密码')
+          : ('→ ' + esc(j.dir) + ' · ' + j.progress + '% · ' + (j.status === 'running' ? '12.4 MB/s · 剩余 1 分 10 秒' : '等待空槽位'));
+    var bar = (j.status === 'running' || j.status === 'paused' || j.status === 'failed')
+      ? '<div class="bar"><i style="width:' + j.progress + '%"></i></div>' : '';
+    var pw = j.status === 'waiting'
+      ? '<div class="pw"><input class="inp" type="password" placeholder="输入密码"><button class="btn primary sm" data-act="pw" data-id="' + j.id + '">继续</button><button class="btn sm" data-act="vault" data-id="' + j.id + '">用密码库试</button></div>' : '';
+    var err = j.status === 'failed' ? '<div class="job-err">' + esc(j.note) + '</div>' : '';
+    return '<article class="job ' + j.status + '">' +
+      '<div class="job-ic ' + (j.kind === 'compress' ? 'c' : '') + '">' + (j.kind === 'compress' ? '压缩' : '解压') + '</div>' +
+      '<div class="job-main">' +
+        '<div class="job-top"><b>' + esc(j.name) + '</b>' + stateBadge(j) + '</div>' +
+        '<div class="job-sub">' + sub + '</div>' +
+        err + bar + pw +
+      '</div>' +
+      '<div class="job-acts">' + jobActions(j) + '</div>' +
+      '</article>';
+  }
+
+  function jobCounts() {
+    var c = { all: state.jobs.length, active: 0, done: 0, failed: 0 };
+    state.jobs.forEach(function (j) {
+      if (['queued', 'running', 'paused', 'waiting'].indexOf(j.status) >= 0) c.active++;
+      if (j.status === 'done') c.done++;
+      if (j.status === 'failed') c.failed++;
+    });
+    return c;
+  }
+
+  function renderJobs() {
+    var c = jobCounts();
+    q('#jobChips').innerHTML = [
+      ['all', '全部 ' + c.all],
+      ['active', '进行中 ' + c.active],
+      ['done', '已完成 ' + c.done],
+      ['failed', '失败 ' + c.failed]
+    ].map(function (it) {
+      return '<button class="chip' + (state.filter === it[0] ? ' on' : '') + '" data-filter="' + it[0] + '">' + it[1] + '</button>';
+    }).join('');
+    var list = state.jobs.filter(function (j) {
+      if (state.filter === 'active') return ['queued', 'running', 'paused', 'waiting'].indexOf(j.status) >= 0;
+      if (state.filter === 'done') return j.status === 'done';
+      if (state.filter === 'failed') return j.status === 'failed';
+      return true;
+    });
+    q('#jobList').innerHTML = list.map(jobCard).join('');
+    q('#queueEmpty').style.display = list.length ? 'none' : 'block';
+    var n = c.active;
+    q('#navBadge').textContent = n;
+    q('#navBadge').style.display = n ? '' : 'none';
+    q('#appCount').textContent = n;
+  }
+
+  function switchScreen(name) {
+    state.screen = name;
+    qa('.screen').forEach(function (s) { s.classList.toggle('active', s.getAttribute('data-screen') === name); });
+    qa('.tab').forEach(function (t) { t.classList.toggle('on', t.getAttribute('data-go') === name); });
+    q('#main').scrollTop = 0;
+    if (name === 'queue') renderJobs();
+  }
+
+  function tick() {
+    var running = state.jobs.filter(function (j) { return j.status === 'running'; });
+    running.forEach(function (j) {
+      j.progress = Math.min(100, j.progress + 2 + Math.floor(Math.random() * 5));
+      if (j.progress >= 100) {
+        j.status = 'done';
+        j.progress = 100;
+        j.note = '用时 ' + (18 + Math.floor(Math.random() * 40)) + ' 秒';
+        j.time = '刚刚';
+        toast(j.name + ' 已完成');
+      }
+    });
+    if (state.jobs.filter(function (j) { return j.status === 'running'; }).length < 2) {
+      var next = state.jobs.filter(function (j) { return j.status === 'queued'; })[0];
+      if (next) next.status = 'running';
+    }
+    if (!state.jobs.filter(function (j) { return ['running', 'queued'].indexOf(j.status) >= 0; }).length && state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+    renderJobs();
+  }
+
+  function ensureTimer() {
+    if (state.timer) return;
+    state.timer = setInterval(tick, 900);
+  }
+
+  function startExtract() {
+    var picked = checkedPkgs();
+    if (!picked.length) { toast('入箱里没有勾选任何包'); return; }
+    var stamp = Date.now();
+    picked.forEach(function (p, i) {
+      var enc = p.note.indexOf('加密') >= 0;
+      var st = enc ? 'waiting' : (i < 2 ? 'running' : 'queued');
+      state.jobs.unshift({
+        id: 'n' + (stamp + i), kind: 'extract', name: p.name, dir: p.dir, size: p.size,
+        status: st, progress: st === 'running' ? 5 + i * 3 : 0,
+        note: enc ? '等待密码：加密包' : '', time: ''
+      });
+    });
+    state.inbox = state.inbox.filter(function (p) { return !p.checked; });
+    state.active = state.inbox[0] ? state.inbox[0].id : null;
+    renderInbox();
+    if (state.inbox.length) renderDetail();
+    renderJobs();
+    switchScreen('queue');
+    toast('已加入 ' + picked.length + ' 条任务');
+    ensureTimer();
+  }
+
+  function clearInbox() {
+    state.inbox = [];
+    state.active = null;
+    renderInbox();
+  }
+
+  function loadDemo() {
+    state.inbox = PKGS.map(function (p) {
+      return { id: p.id, name: p.name, dir: p.dir, fmt: p.fmt, vols: p.vols, size: p.size, entries: p.entries, note: p.note, checked: true };
+    });
+    state.active = 'p1';
+    renderInbox();
+    renderDetail();
+  }
+
+  function addPackages(names) {
+    var existing = state.inbox.map(function (p) { return p.name; });
+    var added = 0;
+    names.forEach(function (n, i) {
+      if (existing.indexOf(n) >= 0) return;
+      state.inbox.push({
+        id: 'x' + Date.now() + i, name: n, dir: '/vol2/1000/下载', fmt: n.indexOf('.zip') > 0 ? 'ZIP' : '7Z',
+        vols: n.indexOf('.7z.001') > 0 ? 4 : 1, size: '1.2 GB', entries: 48, note: '新加入', checked: true
+      });
+      added++;
+    });
+    renderInbox();
+    if (added) { state.active = state.inbox[state.inbox.length - 1].id; renderDetail(); }
+    toast(added ? '已加入 ' + added + ' 个包' : '没有新的压缩包');
+  }
+
+  function setVariant(v) {
+    state.variant = v;
+    q('#extractGrid').className = 'extract ' + v;
+    qa('#variantSeg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-variant') === v); });
+  }
+
+  function setNarrow(on) {
+    q('#frame').classList.toggle('narrow', on);
+    q('#narrowBtn').classList.toggle('on', on);
+    q('#narrowBtn').textContent = on ? '宽屏 1280' : '窄屏 390';
+  }
+
+  function setMarks(on) {
+    document.body.classList.toggle('show-marks', on);
+    q('#marksBtn').classList.toggle('on', on);
+  }
+
+  function setDark(on) {
+    q('#frame').classList.toggle('dark', on);
+    q('#themeBtn').textContent = on ? '浅色' : '深色';
+    qa('#themeSeg button').forEach(function (b) { b.classList.toggle('on', (b.getAttribute('data-theme') === 'dark') === on); });
+  }
+
+  function toastOffset() {}
+
+  q('#pkgList').addEventListener('click', function (e) {
+    var cb = e.target.closest('input.pk');
+    if (cb) {
+      var p = findPkg(cb.getAttribute('data-id'));
+      if (p) p.checked = cb.checked;
+      renderInbox();
+      return;
+    }
+    var row = e.target.closest('.pkg');
+    if (row) {
+      state.active = row.getAttribute('data-id');
+      renderInbox();
+      renderDetail();
+    }
+  });
+
+  q('#allChk').addEventListener('change', function () {
+    var on = this.checked;
+    state.inbox.forEach(function (p) { p.checked = on; });
+    renderInbox();
+  });
+
+  q('#tree').addEventListener('click', function (e) {
+    var dir = e.target.closest('.trow.dir');
+    if (dir) { dir.parentNode.classList.toggle('closed'); return; }
+    var f = e.target.closest('.trow.file');
+    if (f && !e.target.closest('input')) openPreview(f.getAttribute('data-file'), f.getAttribute('data-kind'));
+  });
+
+  q('#entryAll').addEventListener('click', function () {
+    var all = qa('#tree .tck');
+    var on = all.some(function (c) { return !c.checked; });
+    all.forEach(function (c) { c.checked = on; });
+  });
+
+  q('#previewToggle').addEventListener('click', function () {
+    var body = q('#filesBody');
+    var open = body.style.display === 'none';
+    body.style.display = open ? 'grid' : 'none';
+    this.textContent = open ? '收起 ▴' : '预览 ▾';
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+
+  q('#startBtn').addEventListener('click', startExtract);
+  q('#clearInbox').addEventListener('click', clearInbox);
+  q('#loadDemo').addEventListener('click', loadDemo);
+  q('#addPkg').addEventListener('click', function () { addPackages(['2025-01.7z.001']); });
+  q('#scanBtn').addEventListener('click', function () { addPackages(['2025-01.7z.001', '素材包.zip']); });
+  q('#openBtn').addEventListener('click', function () { addPackages(['素材包.zip']); });
+  q('#emptyPick').addEventListener('click', loadDemo);
+  q('#removePkgBtn').addEventListener('click', function () {
+    state.inbox = state.inbox.filter(function (p) { return p.id !== state.active; });
+    state.active = state.inbox[0] ? state.inbox[0].id : null;
+    renderInbox();
+    if (state.inbox.length) renderDetail();
+  });
+  q('#rereadBtn').addEventListener('click', function () { toast('重新读取包内文件（原型不执行）'); });
+  q('#startCompressBtn').addEventListener('click', function () {
+    var name = q('#zipName').value.trim() || '未命名';
+    var fmt = (q('#fmtSeg .on') || {}).getAttribute ? q('#fmtSeg .on').getAttribute('data-fmt') : '7z';
+    var ext = fmt === 'tar.gz' ? '.tar.gz' : (fmt === 'more' ? '.7z' : '.' + fmt);
+    state.jobs.unshift({
+      id: 'c' + Date.now(), kind: 'compress', name: name + ext, dir: q('#compDest').value || '/vol2/1000/照片',
+      size: '约 1.2 GB', status: 'running', progress: 2, note: '', time: ''
+    });
+    switchScreen('queue');
+    ensureTimer();
+    toast('已开始压缩');
+  });
+
+  q('#jobChips').addEventListener('click', function (e) {
+    var c = e.target.closest('.chip');
+    if (!c) return;
+    state.filter = c.getAttribute('data-filter');
+    renderJobs();
+  });
+
+  q('#jobList').addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-id');
+    var act = btn.getAttribute('data-act');
+    var j = state.jobs.filter(function (x) { return x.id === id; })[0];
+    if (!j) return;
+    if (act === 'pause') j.status = 'paused';
+    if (act === 'resume') { j.status = 'running'; ensureTimer(); }
+    if (act === 'cancel') {
+      state.jobs = state.jobs.filter(function (x) { return x.id !== id; });
+      toast('已取消');
+    }
+    if (act === 'retry') { j.status = 'queued'; j.progress = 0; j.note = ''; ensureTimer(); }
+    if (act === 'open') toast('打开目录：' + j.dir);
+    if (act === 'del') toast('删源规则未定（票 #6），原型不执行');
+    if (act === 'detail') toast('详情抽屉不在本原型范围');
+    if (act === 'log') toast('日志抽屉不在本原型范围');
+    if (act === 'vault') { j.status = 'queued'; j.note = ''; toast('已用密码库继续'); ensureTimer(); }
+    if (act === 'pw') {
+      var inp = q('input', btn.closest('.job')) || q('.pw input', btn.closest('.job-main'));
+      var card = btn.closest('.job');
+      var input = card ? card.querySelector('.pw input') : null;
+      if (!input || !input.value) { toast('先输入密码'); return; }
+      j.status = 'queued'; j.note = '';
+      toast('已用输入的密码继续');
+      ensureTimer();
+    }
+    renderJobs();
+  });
+
+  q('#clearDone').addEventListener('click', function () {
+    state.jobs = state.jobs.filter(function (j) { return j.status !== 'done'; });
+    renderJobs();
+    toast('已清空已完成');
+  });
+
+  q('#qConc').addEventListener('change', function () { toast('并发改为 ' + this.value); });
+
+  qa('.tab').forEach(function (t) {
+    t.addEventListener('click', function () { switchScreen(t.getAttribute('data-go')); });
+  });
+
+  qa('#variantSeg button').forEach(function (b) {
+    b.addEventListener('click', function () { setVariant(b.getAttribute('data-variant')); });
+  });
+
+  q('#narrowBtn').addEventListener('click', function () { setNarrow(!q('#frame').classList.contains('narrow')); });
+  q('#marksBtn').addEventListener('click', function () { setMarks(!document.body.classList.contains('show-marks')); });
+  q('#themeBtn').addEventListener('click', function () { setDark(!q('#frame').classList.contains('dark')); });
+  q('#drawerBtn').addEventListener('click', function () { q('#drawer').classList.toggle('open'); });
+  q('#drawerClose').addEventListener('click', function () { q('#drawer').classList.remove('open'); });
+
+  qa('#themeSeg button').forEach(function (b) {
+    b.addEventListener('click', function () { setDark(b.getAttribute('data-theme') === 'dark'); });
+  });
+
+  q('#fmtSeg').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    qa('#fmtSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    var f = b.getAttribute('data-fmt');
+    q('#zipExt').textContent = f === 'tar.gz' ? '.tar.gz' : (f === 'more' ? '…' : '.' + f);
+    var enc = q('#nameEnc');
+    if (enc) enc.disabled = f !== '7z';
+  });
+
+  // init
+  renderInbox();
+  renderDetail();
+  renderJobs();
+  setVariant('v1');
+
+  var ps = new URLSearchParams(location.search);
+  if (ps.get('variant') === 'v2') setVariant('v2');
+  if (ps.get('narrow') === '1') setNarrow(true);
+  if (ps.get('marks') === '0') setMarks(false);
+  if (ps.get('dark') === '1') setDark(true);
+  if (ps.get('empty') === '1') clearInbox();
+  if (ps.get('screen')) switchScreen(ps.get('screen'));
+  if (ps.get('demo') === 'running') {
+    startExtract();
+    for (var i = 0; i < 6; i++) tick();
+    if (ps.get('screen')) switchScreen(ps.get('screen'));
+  }
+})();
+</script>
+<script>
+(function () {
+  var scope = 'all';
+  var dest = 'here';
+  function $(s) { return document.querySelector(s); }
+  function checkedCount() { return document.querySelectorAll('input.pk:checked').length; }
+  function syncScope() {
+    document.querySelectorAll('#scopeSeg button').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.scope === scope);
+    });
+    var n = checkedCount();
+    var pw = $('#pwScope');
+    if (pw) pw.textContent = scope === 'all' ? ('统一用于 ' + n + ' 个包') : '只用于当前包';
+    var pwi = $('#pwInput');
+    if (pwi) pwi.placeholder = scope === 'all' ? '统一密码（可选）' : '当前包密码（可选）';
+    var mbi = $('#mixBadge');
+    if (mbi && scope === 'one') mbi.hidden = true;
+    var h = $('#destHint');
+    if (h) h.textContent = dest === 'custom'
+      ? (scope === 'all' ? '所有包解到这个目录；重名自动加序号' : '只改当前包落点')
+      : '默认落在每个包旁边';
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('#scopeSeg button');
+    if (b) { scope = b.dataset.scope; syncScope(); return; }
+    var d = e.target.closest('#destSeg button');
+    if (d) {
+      dest = d.dataset.dest;
+      document.querySelectorAll('#destSeg button').forEach(function (x) {
+        x.classList.toggle('on', x.dataset.dest === dest);
+      });
+      var custom = dest === 'custom';
+      $('#destPath').hidden = !custom;
+      $('#destPick').hidden = !custom;
+      $('#sbDest').textContent = custom ? ($('#destPath').value.trim() || '未指定目录') : '各包所在目录';
+      syncScope();
+      return;
+    }
+    if (e.target.id === 'pwShow') {
+      var i = $('#pwInput');
+      i.type = i.type === 'password' ? 'text' : 'password';
+      e.target.textContent = i.type === 'password' ? '显示' : '隐藏';
+      e.target.setAttribute('aria-pressed', i.type !== 'password');
+      return;
+    }
+    if (e.target.id === 'destPick') {
+      var v = window.prompt('原型：输入目标目录路径', $('#destPath').value);
+      if (v) { $('#destPath').value = v; $('#sbDest').textContent = v; }
+    }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.dataset && e.target.dataset.opt === 'smart') {
+      var mb = $('#mixBadge');
+      if (mb) { mb.hidden = true; e.target.indeterminate = false; }
+    }
+    if (e.target.id === 'delSrc') {
+      var w = $('#delWarn');
+      w.hidden = !e.target.checked;
+      w.textContent = '勾选后弹一次确认：整组一起删，成功才删';
+      return;
+    }
+    if (e.target.classList && e.target.classList.contains('pk')) syncScope();
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'destPath' && dest === 'custom') {
+      $('#sbDest').textContent = e.target.value.trim() || '未指定目录';
+    }
+  });
+  syncScope();
+  if (location.search.indexOf('mixed=1') >= 0) {
+    var mb = $('#mixBadge');
+    if (mb) mb.hidden = false;
+    var sc = $('[data-opt="smart"]');
+    if (sc) sc.indeterminate = true;
+  }
+})();
+</script>
+</body>
+</html>
