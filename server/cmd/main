@@ -26,7 +26,7 @@ diag "invoked: cmd='$1' shell=$0 user=$(id -un 2>/dev/null) DEST=$DEST VAR=$VAR"
 
 # 日志目录：先创建，保证后续每一步都能留痕
 LOG_DIR="${VAR}/logs"
-mkdir -p "$LOG_DIR" "${VAR}/data" 2>/dev/null
+mkdir -p "$LOG_DIR" 2>/dev/null
 if [ ! -d "$LOG_DIR" ]; then
   LOG_DIR="${DEST}/logs"
   mkdir -p "$LOG_DIR" 2>/dev/null
@@ -80,12 +80,12 @@ start_app() {
   fi
   [ -S "$SOCK" ] && rm -f "$SOCK"
   log_msg "Starting easyzip... bin=$BIN www=${WWW:-none} var=$VAR"
-  diag "exec: $BIN --socket $SOCK --data $VAR/data --www ${WWW:-none}"
+  diag "exec: $BIN --socket $SOCK --data $VAR --www ${WWW:-none}"
 
   if [ -n "$WWW" ]; then
-    nohup "$BIN" --socket "$SOCK" --data "${VAR}/data" --www "$WWW" >> "$LOG_FILE" 2>&1 &
+    nohup "$BIN" --socket "$SOCK" --data "$VAR" --www "$WWW" >> "$LOG_FILE" 2>&1 &
   else
-    nohup "$BIN" --socket "$SOCK" --data "${VAR}/data" >> "$LOG_FILE" 2>&1 &
+    nohup "$BIN" --socket "$SOCK" --data "$VAR" >> "$LOG_FILE" 2>&1 &
   fi
   echo $! > "$PID_FILE"
 

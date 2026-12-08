@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,19 +20,34 @@ import (
 	"syscall"
 	"time"
 
+	"easyzip/internal/authz"
 	"easyzip/internal/httpapi"
+	"easyzip/internal/identity"
+	"easyzip/internal/paths"
+	"easyzip/internal/platform"
 )
 
 var version = "0.1.0-dev"
 
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
 func main() {
 	var (
-		socket  = flag.String("socket", "", "Unix socket 路径（生产模式）")
-		addr    = flag.String("addr", "", "TCP 监听地址（开发模式，仅允许 127.0.0.1）")
-		dataDir = flag.String("data", "", "数据目录（默认 $TRIM_PKGVAR 或 ./tmp/data）")
-		wwwDir  = flag.String("www", "", "前端静态目录（默认 $TRIM_APPDEST/www 或 ./web/dist）")
-		showVer = flag.Bool("version", false, "打印版本后退出")
+		socket         = flag.String("socket", "", "Unix socket 路径（生产模式）")
+		addr           = flag.String("addr", "", "TCP 监听地址（开发模式，仅允许 127.0.0.1）")
+		dataDir        = flag.String("data", "", "数据根目录（默认 $TRIM_PKGVAR 或 ./tmp/data）")
+		wwwDir         = flag.String("www", "", "前端静态目录（默认 $TRIM_APPDEST/www 或 ./web/dist）")
+		platformSocket = flag.String("platform-socket", "", "飞牛平台 API unix socket（默认 $TRIM_API_SOCKET 或系统路径）")
+		devUser        = flag.Int("dev-user", 0, "开发模式合成身份 uid（>0 生效；TCP 下使用）")
+		devName        = flag.String("dev-name", "dev", "开发模式合成身份用户名")
+		devAdmin       = flag.Bool("dev-admin", false, "开发模式合成身份是否管理员")
+		showVer        = flag.Bool("version", false, "打印版本后退出")
 	)
+	var allowRoots multiFlag
+	flag.Var(&allowRoots, "allow-root", "允许访问的根目录（可重复；开发模式使用）")
 	flag.Parse()
 
 	if *showVer {
@@ -49,7 +65,30 @@ func main() {
 	}
 	www := firstNonEmpty(*wwwDir, envJoin("TRIM_APPDEST", "www"), filepath.Join(".", "web", "dist"))
 
-	srv := &httpapi.Server{Version: version, DataDir: data, WwwDir: www}
+	roots := append([]string{}, allowRoots...)
+	roots = append(roots, splitList(os.Getenv("TRIM_DATA_ACCESSIBLE_PATHS"))...)
+	roots = append(roots, splitList(os.Getenv("TRIM_DATA_SHARE_PATHS"))...)
+	guard := paths.NewGuard(roots)
+
+	apiSocket := firstNonEmpty(*platformSocket, os.Getenv("TRIM_API_SOCKET"), platform.DefaultSocket)
+	platformClient := platform.NewClient(apiSocket, os.Getenv("TRIM_API_TOKEN"), "easyzip")
+	users := authz.NewUserDirs(data)
+	access := authz.New(guard, platformClient)
+
+	srv := &httpapi.Server{
+		Version:             version,
+		DataDir:             data,
+		WwwDir:              www,
+		TrustGatewayHeaders: *socket != "",
+		Users:               users,
+		Access:              access,
+		Guard:               guard,
+		Platform:            platformClient,
+		StartedAt:           time.Now(),
+	}
+	if *socket == "" && *devUser > 0 {
+		srv.DevIdentity = &identity.Identity{UID: *devUser, Username: *devName, IsAdmin: *devAdmin}
+	}
 
 	ln, err := listen(*socket, *addr)
 	if err != nil {
@@ -60,13 +99,17 @@ func main() {
 	httpSrv := &http.Server{
 		Handler:           srv.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
 	go func() {
-		slog.Info("ready", "version", version, "www", www, "listen", ln.Addr().String())
+		slog.Info("ready", "version", version, "www", www, "roots", guard.Roots(),
+			"trustedGatewayHeaders", srv.TrustGatewayHeaders, "platform", platformClient.Configured(),
+			"listen", ln.Addr().String())
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("serve", "err", err)
 			stop()
@@ -120,4 +163,47 @@ func envJoin(key string, parts ...string) string {
 		return ""
 	}
 	return filepath.Join(append([]string{base}, parts...)...)
+}
+
+// splitList 解析 TRIM_DATA_ACCESSIBLE_PATHS / TRIM_DATA_SHARE_PATHS。
+//
+// 飞牛在不同版本里可能注入 JSON 数组或分隔符文本，两种都要接受：
+// JSON 数组按原样解析；文本按换行、分号与平台路径分隔符拆分。
+// 只保留绝对路径并去重，相对路径直接丢弃。
+func splitList(v string) []string {
+	text := strings.TrimSpace(v)
+	if text == "" {
+		return nil
+	}
+
+	values := splitPathText(text)
+	if strings.HasPrefix(text, "[") {
+		var decoded []string
+		if err := json.Unmarshal([]byte(text), &decoded); err == nil {
+			values = decoded
+		}
+	}
+
+	out := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, p := range values {
+		p = strings.TrimSpace(p)
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		p = filepath.Clean(p)
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func splitPathText(text string) []string {
+	sep := rune(os.PathListSeparator)
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return r == '\n' || r == '\r' || r == ';' || r == sep
+	})
 }

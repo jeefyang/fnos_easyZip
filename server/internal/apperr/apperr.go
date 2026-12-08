@@ -9,6 +9,7 @@ type Code string
 
 const (
 	CodeAuthRequired      Code = "AUTH_REQUIRED"
+	CodeInvalidRequest    Code = "INVALID_REQUEST"
 	CodePathNotAuthorized Code = "PATH_NOT_AUTHORIZED"
 	CodeACLDenied         Code = "ACL_DENIED"
 	CodePathNotFound      Code = "PATH_NOT_FOUND"
