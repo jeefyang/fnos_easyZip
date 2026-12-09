@@ -856,6 +856,8 @@ chips：全部、进行中、已完成、失败；任务卡含进度、速度、
 | UNSUPPORTED_FORMAT | 415 | 引擎矩阵无可用引擎 | 「不支持这种格式」 | （z100-src §1.4）（#7） |
 | DISK_FULL | 507 | 预检不足或 ENOSPC | 「磁盘空间不足」 | （z100-src §1.4）（#10 Q5） |
 | JOB_CANCELLED | 409 | 作业已取消 | 「任务已取消」 | （z100-src §1.4）（#10 Q4） |
+| INTERRUPTED | —（job.error） | 进程重启时 running 阶段被中断，无法按 phase 续做 | 「任务因应用重启而中断」 | （T9）（§8.2） |
+| STALLED | —（job.error） | 30 分钟无任何阶段、进度、落点或删源进展 | 「任务长时间无进展，已终止」 | （T9）（§8.2） |
 | JOB_STATE_CONFLICT | 409 | 当前状态不允许取消或重试（如已进入落位、终态重试） | 「当前状态不能执行该操作」 | （T8） |
 | ORDER_FIXED | 409 | 重排包含 running、终态或他人作业 | 「只能调整排队中的任务」 | （#10 Q3） |
 | DUPLICATE_JOB | —（rejected[]） | 同组已在 queued/running/waiting_password | 「已在队列」 | （#2⑥）（T8） |

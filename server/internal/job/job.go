@@ -117,6 +117,19 @@ type Job struct {
 	TryVault     bool           `json:"-"`
 	Password     string         `json:"-"`
 	RetryAt      time.Time      `json:"-"`
+	// LastProgressAt 是运行中最近一次阶段、进度、落点或删源进展的时间，
+	// 只用于 30 分钟停滞看门狗；不落盘（SPEC §8.1）。
+	LastProgressAt time.Time `json:"-"`
+	// TempSize/TempSampledAt 是临时目录字节数的上次采样，用于引擎没有
+	// 进度回调时判断是否仍在写入；不落盘。
+	TempSize      int64     `json:"-"`
+	TempSampledAt time.Time `json:"-"`
+	// LandingDev/LandingIno/LandingHasID 是落位 rename 前记录的源身份。
+	// rename 不改 inode，恢复时用它确认目标路径确实是本次落位的结果，
+	// 而不是恰好被别处创建的同名目录。
+	LandingDev   uint64 `json:"-"`
+	LandingIno   uint64 `json:"-"`
+	LandingHasID bool   `json:"-"`
 }
 
 // Rejected 是批量入队时被拒的一项。

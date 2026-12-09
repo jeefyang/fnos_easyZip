@@ -63,14 +63,16 @@ func isJunk(name string) bool {
 
 // land 把临时目录里的结果 rename 到 <base> 下的最终路径。
 // 单根且智能开：rename temp/X 到 base/X；其余情况整目录 rename 到 base/<包名>。
-func land(base, temp, packageName string, info tempInfo, smart bool) (string, []Warning, error) {
+// onTarget 在每次 rename 尝试前收到确切落点，供任务层在 rename 前落盘，
+// 这样 phase=landing 且临时目录已消失时仍能判断最终路径是否已存在。
+func land(base, temp, packageName string, info tempInfo, smart bool, onTarget func(string, uint64, uint64, bool)) (string, []Warning, error) {
 	src := temp
 	name := packageName
 	if smart && info.SingleRoot {
 		src = filepath.Join(temp, info.RootName)
 		name = info.RootName
 	}
-	target, err := renameUnique(src, base, safeName(name))
+	target, err := renameUnique(src, base, safeName(name), onTarget)
 	if err != nil {
 		return "", nil, err
 	}
@@ -89,7 +91,7 @@ func land(base, temp, packageName string, info tempInfo, smart bool) (string, []
 }
 
 // renameUnique 在目标已存在时按 X (2)、X (3) 递增，不覆盖、不合并。
-func renameUnique(src, base, name string) (string, error) {
+func renameUnique(src, base, name string, onTarget func(string, uint64, uint64, bool)) (string, error) {
 	for i := 0; i < 10000; i++ {
 		candidate := name
 		if i > 0 {
@@ -100,6 +102,14 @@ func renameUnique(src, base, name string) (string, error) {
 			continue
 		} else if !os.IsNotExist(err) {
 			return "", apperr.Wrap(err, "检查落点失败")
+		}
+		if onTarget != nil {
+			fi, err := os.Lstat(src)
+			if err != nil {
+				return "", apperr.Wrap(err, "读取落位源失败")
+			}
+			dev, ino, hasID := fileIdentity(src, fi)
+			onTarget(target, dev, ino, hasID)
 		}
 		if err := os.Rename(src, target); err != nil {
 			// 目标可能在检查后被别处创建；若目标已出现则换下一个序号。

@@ -73,9 +73,9 @@ cd server
 - 子进程清洗环境、独立进程组，取消时先 SIGTERM 再 SIGKILL。
 - 错误按固定顺序归因（取消 → 超时 → 磁盘满 → 密码 → 缺卷 → 权限 → 不支持 → 损坏）；识别不了的失败按 `ENGINE_FAILED` 返回，不猜测。
 
-引擎按原始字节返回文件名；编码探测与改名不在引擎层。`internal/codepage` 负责七档解码与打分，`internal/apperr` 定义全局错误码（必须与 `SPEC.md` §13 同步，新增码要改文档）。`internal/extract` 在引擎之上执行单包 R1/R3/R4/R6/R7：卷组解析（`paths.ResolveVolumeGroup`）、空间预检、`.easyzip-tmp-<jobid>`、智能落位与删源；它不持有队列、不写任务元数据、不暴露 HTTP，阶段通过 `OnPhase` 交给任务层落盘。`internal/job` 在 extract 之上维护 `users/<uid>/jobs.json`、全局并发池、按用户轮转的队列与七态状态机，并实现 `/api/jobs` 的提交、列表、取消、重试、重排与清历史。
+引擎按原始字节返回文件名；编码探测与改名不在引擎层。`internal/codepage` 负责七档解码与打分，`internal/apperr` 定义全局错误码（必须与 `SPEC.md` §13 同步，新增码要改文档）。`internal/extract` 在引擎之上执行单包 R1/R3/R4/R6/R7：卷组解析（`paths.ResolveVolumeGroup`）、空间预检、`.easyzip-tmp-<jobid>`、智能落位与删源；它不持有队列、不写任务元数据、不暴露 HTTP，阶段通过 `OnPhase` 交给任务层落盘。`internal/job` 在 extract 之上维护 `users/<uid>/jobs.json`、全局并发池、按用户轮转的队列与七态状态机，并实现 `/api/jobs` 的提交、列表、取消、重试、重排与清历史。启动时它会扫描全部用户分片，按 ADR-0006 / SPEC §8.2 的 phase 矩阵收敛中断任务（`extracting` 判 `INTERRUPTED` 并清本 job 临时目录，`extracted`/`landing` 只重做落位，`landed`/`deleting` 记 done + `SOURCE_DELETE_INTERRUPTED`），并有 30 分钟无进展的 `STALLED` 看门狗与每用户 10000 条终态历史上限。热更等待用 `WaitRunning`，只等 running，不等 queued / waiting_password。
 
-**尚未实现、但在规格与 ADR 中已定型的部分**：T9 的崩溃恢复、停滞看门狗与历史淘汰（ADR-0006）、密码库与试库（T5 分支待合并）、R5 编码修复（T7）、压缩（T10）、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、diagnostics 与 `/api/jobs` 系列端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
+**尚未实现、但在规格与 ADR 中已定型的部分**：密码库与试库（T5 分支待合并）、R5 编码修复（T7）、压缩（T10）、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、diagnostics 与 `/api/jobs` 系列端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
 
 ## 领域文档与协作流程
 

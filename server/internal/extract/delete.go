@@ -16,6 +16,10 @@ import (
 // DeleteSource 按入队快照执行或重试删源，供 Extract 与任务层的「重试删除」复用。
 // 无删除权限或快照不完整时返回告警而不是错误；任务本身仍是完成态。
 func (s *Service) DeleteSource(ctx context.Context, uid int, group Group) ([]string, []Warning, error) {
+	return s.deleteSource(ctx, uid, group, nil)
+}
+
+func (s *Service) deleteSource(ctx context.Context, uid int, group Group, onDeleted func(string)) ([]string, []Warning, error) {
 	if s == nil || s.Access == nil {
 		return nil, nil, apperr.New(apperr.CodeAuthRequired, "缺少身份信息", "请从飞牛桌面打开本应用")
 	}
@@ -49,7 +53,10 @@ func (s *Service) DeleteSource(ctx context.Context, uid int, group Group) ([]str
 			}}, nil
 		}
 	}
-	deleted, warnings := deleteSources(group.Snapshots)
+	deleted, warnings, err := deleteSources(ctx, group.Snapshots, onDeleted)
+	if err != nil {
+		return deleted, warnings, err
+	}
 	if len(group.Snapshots) != len(group.Members) {
 		warnings = append(warnings, Warning{
 			Code:    WarningSourceDeleteIncomplete,
@@ -61,13 +68,17 @@ func (s *Service) DeleteSource(ctx context.Context, uid int, group Group) ([]str
 
 // deleteSources 按入队快照逐个核对 dev+ino+size+mtime 后删除。
 // ENOENT 视为已达成；身份对不上只跳过该文件并告警；删除失败不把任务判失败。
-func deleteSources(snapshots []Snapshot) ([]string, []Warning) {
+// ctx 取消时立即停止，已删清单通过 onDeleted 逐条交给调用方落盘。
+func deleteSources(ctx context.Context, snapshots []Snapshot, onDeleted func(string)) ([]string, []Warning, error) {
 	var deleted []string
 	var warnings []Warning
 	var failed []string
 	gone := 0
 
 	for _, snap := range snapshots {
+		if err := ctx.Err(); err != nil {
+			return deleted, warnings, err
+		}
 		fi, err := os.Lstat(snap.Path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -96,6 +107,9 @@ func deleteSources(snapshots []Snapshot) ([]string, []Warning) {
 			continue
 		}
 		deleted = append(deleted, snap.Path)
+		if onDeleted != nil {
+			onDeleted(snap.Path)
+		}
 	}
 
 	if len(failed) > 0 {
@@ -110,7 +124,7 @@ func deleteSources(snapshots []Snapshot) ([]string, []Warning) {
 			Message: message,
 		})
 	}
-	return deleted, warnings
+	return deleted, warnings, nil
 }
 
 func sameSnapshot(snap Snapshot, fi os.FileInfo) bool {

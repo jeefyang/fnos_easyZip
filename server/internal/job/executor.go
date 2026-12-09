@@ -25,6 +25,7 @@ func (m *Manager) loop() {
 		case <-ticker.C:
 		}
 		m.dispatch()
+		m.checkStalled()
 	}
 }
 
@@ -33,7 +34,7 @@ func (m *Manager) loop() {
 func (m *Manager) dispatch() {
 	for {
 		m.mu.Lock()
-		if m.stopping || m.ctx == nil || len(m.running) >= m.concurrency {
+		if m.stopping || m.waiting || m.ctx == nil || len(m.running) >= m.concurrency {
 			m.mu.Unlock()
 			return
 		}
@@ -52,7 +53,20 @@ func (m *Manager) dispatch() {
 		j.Phase = nil
 		j.Progress = nil
 		j.CurrentFile = nil
+		// 每次开始执行都是全新尝试：清掉上一次尝试的落点、已删清单与告警。
+		j.Dest = nil
+		j.Deleted = nil
+		j.Warnings = []Warning{}
+		j.LastProgressAt = now
+		j.TempSize = 0
+		j.TempSampledAt = now
+		j.LandingDev = 0
+		j.LandingIno = 0
+		j.LandingHasID = false
 		ctx, cancel := context.WithCancel(m.ctx)
+		if len(m.running) == 0 {
+			m.idleCh = make(chan struct{})
+		}
 		m.running[j.ID] = cancel
 		if err := m.persistLocked(j.OwnerUID); err != nil {
 			slog.Warn("任务启动时写分片失败", "job", j.ID, "err", err)
@@ -97,13 +111,91 @@ func (m *Manager) readyLocked(j *Job) bool {
 	return j.RetryAt.IsZero() || !m.now().Before(j.RetryAt)
 }
 
+// checkStalled 终止 30 分钟没有任何阶段、进度、落点或删源进展的任务。
+// 引擎没有进度回调时（如 bsdtar），用临时目录字节数增长作为进展信号。
+// 目录遍历在锁外进行，避免大包采样阻塞任务表读写。
+// 用户取消优先：已进入 cancelling 的任务不因看门狗改写错误码。
+func (m *Manager) checkStalled() {
+	type pending struct {
+		id   string
+		base string
+	}
+	m.mu.Lock()
+	if m.stopping || m.stallTimeout <= 0 {
+		m.mu.Unlock()
+		return
+	}
+	now := m.now()
+	var samples []pending
+	for id := range m.running {
+		j := m.jobs[id]
+		if j == nil || j.LastProgressAt.IsZero() || m.stalled[id] {
+			continue
+		}
+		if now.Sub(j.LastProgressAt) >= m.tempSample && now.Sub(j.TempSampledAt) >= m.tempSample {
+			samples = append(samples, pending{id: id, base: j.BaseDir})
+		}
+	}
+	m.mu.Unlock()
+
+	sizes := make(map[string]int64, len(samples))
+	for _, s := range samples {
+		sizes[s.id] = extract.TempSize(s.base, s.id)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopping {
+		return
+	}
+	now = m.now()
+	for _, s := range samples {
+		j := m.jobs[s.id]
+		if j == nil || m.stalled[s.id] {
+			continue
+		}
+		applyTempSample(j, sizes[s.id], now)
+	}
+	for id, cancel := range m.running {
+		j := m.jobs[id]
+		if j == nil || j.LastProgressAt.IsZero() || m.stalled[id] {
+			continue
+		}
+		if now.Sub(j.LastProgressAt) < m.stallTimeout {
+			continue
+		}
+		m.stalled[id] = true
+		slog.Warn("任务长时间无进展，终止", "job", id, "stalledFor", now.Sub(j.LastProgressAt))
+		cancel()
+	}
+}
+
+func applyTempSample(j *Job, size int64, now time.Time) bool {
+	grew := size > j.TempSize
+	j.TempSize = size
+	j.TempSampledAt = now
+	if grew {
+		j.LastProgressAt = now
+	}
+	return grew
+}
+
+// finishRunningLocked 释放运行槽；最后一个槽释放时关闭 idleCh，
+// 供热更等待「只等 running」。
+func (m *Manager) finishRunningLocked(id string) {
+	delete(m.running, id)
+	if len(m.running) == 0 {
+		close(m.idleCh)
+	}
+}
+
 func (m *Manager) run(ctx context.Context, id string) {
 	defer m.wg.Done()
 
 	m.mu.Lock()
 	j := m.jobs[id]
 	if j == nil {
-		delete(m.running, id)
+		m.finishRunningLocked(id)
 		m.mu.Unlock()
 		return
 	}
@@ -118,8 +210,35 @@ func (m *Manager) run(ctx context.Context, id string) {
 			m.mu.Lock()
 			if cur := m.jobs[id]; cur != nil {
 				cur.Phase = phaseString(p)
+				cur.LastProgressAt = m.now()
 				if err := m.persistLocked(cur.OwnerUID); err != nil {
 					slog.Warn("写任务阶段失败", "job", id, "err", err)
+				}
+			}
+			m.mu.Unlock()
+		},
+		OnTarget: func(target string, dev, ino uint64, hasID bool) {
+			m.mu.Lock()
+			if cur := m.jobs[id]; cur != nil {
+				v := target
+				cur.Dest = &v
+				cur.LandingDev = dev
+				cur.LandingIno = ino
+				cur.LandingHasID = hasID
+				cur.LastProgressAt = m.now()
+				if err := m.persistLocked(cur.OwnerUID); err != nil {
+					slog.Warn("写任务落点失败", "job", id, "err", err)
+				}
+			}
+			m.mu.Unlock()
+		},
+		OnDeleted: func(path string) {
+			m.mu.Lock()
+			if cur := m.jobs[id]; cur != nil {
+				cur.Deleted = append(cur.Deleted, path)
+				cur.LastProgressAt = m.now()
+				if err := m.persistLocked(cur.OwnerUID); err != nil {
+					slog.Warn("写已删源清单失败", "job", id, "err", err)
 				}
 			}
 			m.mu.Unlock()
@@ -127,6 +246,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 		OnProgress: func(p engine.Progress) {
 			m.mu.Lock()
 			if cur := m.jobs[id]; cur != nil {
+				cur.LastProgressAt = m.now()
 				// Percent < 0 表示引擎只有文字、没有百分比；不伪造进度。
 				if p.Percent < 0 {
 					cur.Progress = nil
@@ -148,12 +268,13 @@ func (m *Manager) run(ctx context.Context, id string) {
 	if req.Source == "" {
 		m.mu.Lock()
 		cur := m.jobs[id]
-		delete(m.running, id)
+		m.finishRunningLocked(id)
 		if cur != nil && !m.stopping {
 			now := m.now().UTC()
 			cur.State = StateFailed
 			cur.EndedAt = &now
 			cur.Error = &Error{Code: string(apperr.CodeInternal), Message: "任务缺少源文件信息", Hint: "重新提交任务"}
+			m.pruneHistoryLocked(cur.OwnerUID)
 			_ = m.persistLocked(cur.OwnerUID)
 			m.wakeLocked()
 		}
@@ -165,11 +286,13 @@ func (m *Manager) run(ctx context.Context, id string) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.running, id)
+	m.finishRunningLocked(id)
 	cur := m.jobs[id]
 	if cur == nil {
 		return
 	}
+	stalled := m.stalled[id]
+	delete(m.stalled, id)
 	// 进程正在退出：状态交给 T9 的启动恢复收敛，避免把 running 误写成 cancelled。
 	if m.stopping {
 		return
@@ -183,8 +306,48 @@ func (m *Manager) run(ctx context.Context, id string) {
 		cur.Progress = nil
 		cur.CurrentFile = nil
 		cur.Error = nil
+		m.pruneHistoryLocked(cur.OwnerUID)
 		if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
 			slog.Warn("任务取消时写分片失败", "job", id, "err", persistErr)
+		}
+		m.wakeLocked()
+		return
+	}
+	// 落位已经完成：后续删源失败、中断或停滞只记 done + 告警，
+	// 不把已经产出的成品判失败（SPEC §8.1、§6.9）。
+	if err != nil && res.Target != "" {
+		cur.State = StateDone
+		cur.EndedAt = &now
+		cur.Dest = &res.Target
+		cur.Error = nil
+		cur.Progress = nil
+		cur.CurrentFile = nil
+		if len(res.Deleted) > 0 {
+			cur.Deleted = append([]string(nil), res.Deleted...)
+		}
+		cur.Warnings = warningsOf(res.Warnings)
+		addWarningOnce(cur, extract.WarningSourceDeleteInterrupted, "落位已完成，删源未完成")
+		m.pruneHistoryLocked(cur.OwnerUID)
+		if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
+			slog.Warn("任务删源中断时写分片失败", "job", id, "err", persistErr)
+		}
+		m.wakeLocked()
+		return
+	}
+	// 看门狗已终止任务且没有落位产物：判失败。
+	if stalled {
+		cur.State = StateFailed
+		cur.EndedAt = &now
+		cur.Progress = nil
+		cur.CurrentFile = nil
+		cur.Error = &Error{
+			Code:    string(apperr.CodeStalled),
+			Message: "任务长时间无进展，已终止",
+			Hint:    "重试任务",
+		}
+		m.pruneHistoryLocked(cur.OwnerUID)
+		if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
+			slog.Warn("任务停滞时写分片失败", "job", id, "err", persistErr)
 		}
 		m.wakeLocked()
 		return
@@ -209,6 +372,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 		// 补密码端点由 T5 提供；本票只负责进入 waiting_password 并释放槽位。
 		cur.State = StateWaitingPassword
 		cur.PasswordTried++
+		cur.Phase = nil
 		cur.Progress = nil
 		cur.CurrentFile = nil
 	default:
@@ -218,6 +382,12 @@ func (m *Manager) run(ctx context.Context, id string) {
 			cur.RetryAt = now.Add(m.retryDelay)
 			cur.Progress = nil
 			cur.CurrentFile = nil
+			cur.Dest = nil
+			cur.Deleted = nil
+			cur.Warnings = []Warning{}
+			cur.LandingDev = 0
+			cur.LandingIno = 0
+			cur.LandingHasID = false
 			cur.Error = nil
 		} else {
 			cur.State = StateFailed
@@ -226,6 +396,9 @@ func (m *Manager) run(ctx context.Context, id string) {
 			cur.CurrentFile = nil
 			cur.Error = jobError(err)
 		}
+	}
+	if cur.State.Terminal() {
+		m.pruneHistoryLocked(cur.OwnerUID)
 	}
 	if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
 		slog.Warn("任务结束时写分片失败", "job", id, "err", persistErr)

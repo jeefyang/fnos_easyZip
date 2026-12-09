@@ -211,6 +211,21 @@ func (s *Store) Write(uid string, file File, data []byte) error {
 	})
 }
 
+// Quarantine 在每用户锁内把损坏的已知文件改名到 .bad-<时间戳>，
+// 保留现场供诊断，并让调用方从空数据继续。文件不存在时返回错误。
+func (s *Store) Quarantine(uid string, file File) (string, error) {
+	if !file.Valid() {
+		return "", fmt.Errorf("%w: %q", ErrInvalidFile, file)
+	}
+	var backup string
+	err := s.withLock(uid, func(dir string) error {
+		var err error
+		backup, err = quarantine(dir, file)
+		return err
+	})
+	return backup, err
+}
+
 // ReadJSON 把已知 JSON 文件解码到 dst。文件不存在返回 found=false；文件损坏
 // 返回 *CorruptError 并保留原文件，能重建的调用方自行隔离它。
 func (s *Store) ReadJSON(uid string, file File, dst any) (bool, error) {
