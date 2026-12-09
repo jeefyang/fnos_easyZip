@@ -73,11 +73,11 @@ cd server
 - 子进程清洗环境、独立进程组，取消时先 SIGTERM 再 SIGKILL。
 - 错误按固定顺序归因（取消 → 超时 → 磁盘满 → 密码 → 缺卷 → 权限 → 不支持 → 损坏）；识别不了的失败按 `ENGINE_FAILED` 返回，不猜测。
 
-引擎按原始字节返回文件名；编码探测与改名不在引擎层。`internal/codepage` 负责七档解码与打分，`internal/apperr` 定义全局错误码（必须与 `SPEC.md` §13 同步，新增码要改文档）。`internal/extract` 在引擎之上执行单包 R1/R3/R4/R6/R7：卷组解析（`paths.ResolveVolumeGroup`）、空间预检、`.easyzip-tmp-<jobid>`、智能落位与删源；它不持有队列、不写任务元数据、不暴露 HTTP，阶段通过 `OnPhase` 交给任务层落盘。`internal/job` 在 extract 之上维护 `users/<uid>/jobs.json`、全局并发池、按用户轮转的队列与七态状态机，并实现 `/api/jobs` 的提交、列表、取消、重试、重排与清历史。启动时它会扫描全部用户分片，按 ADR-0006 / SPEC §8.2 的 phase 矩阵收敛中断任务（`extracting` 判 `INTERRUPTED` 并清本 job 临时目录，`extracted`/`landing` 只重做落位，`landed`/`deleting` 记 done + `SOURCE_DELETE_INTERRUPTED`），并有 30 分钟无进展的 `STALLED` 看门狗与每用户 10000 条终态历史上限。热更等待用 `WaitRunning`，只等 running，不等 queued / waiting_password。
+引擎按原始字节返回文件名；编码探测与改名不在引擎层。`internal/codepage` 负责七档解码与打分，`internal/apperr` 定义全局错误码（必须与 `SPEC.md` §13 同步，新增码要改文档）。`internal/extract` 在引擎之上执行单包 R1/R3/R4/R6/R7：卷组解析（`paths.ResolveVolumeGroup`）、空间预检、`.easyzip-tmp-<jobid>`、智能落位与删源；它不持有队列、不写任务元数据、不暴露 HTTP，阶段通过 `OnPhase` 交给任务层落盘。`internal/job` 在 extract 之上维护 `users/<uid>/jobs.json`、全局并发池、按用户轮转的队列与七态状态机，并实现 `/api/jobs` 的提交、列表、取消、重试、重排与清历史。启动时它会扫描全部用户分片，按 ADR-0006 / SPEC §8.2 的 phase 矩阵收敛中断任务（`extracting` 判 `INTERRUPTED` 并清本 job 临时目录，`extracted`/`landing` 只重做落位，`landed`/`deleting` 记 done + `SOURCE_DELETE_INTERRUPTED`），并有 30 分钟无进展的 `STALLED` 看门狗与每用户 10000 条终态历史上限。热更等待用 `WaitRunning`，只等 running（解压/落位/删源），不等 queued / waiting_password；试库期间任务保持 queued，换进程后重新试库。
 
-**密码库与试库。** `internal/vault` 负责每用户 `vault.json`（AES-256-GCM）与 `vault.key` 的生成/校验、条目 CRUD、JSON/CSV/TXT 导入与导出；`internal/password` 按「显式密码 → 绑定条目 → 最近命中 → 库序」生成候选，全局串行，先列表探针再单条目测试，命中后更新 `lastUsedAt` 并写入 `archive-meta` 绑定。`POST /api/jobs/password`、`waiting_password` 与补密码续跑仍待接线到 job 层。
+**密码库与试库。** `internal/vault` 负责每用户 `vault.json`（AES-256-GCM）与 `vault.key` 的生成/校验、条目 CRUD、JSON/CSV/TXT 导入与导出；`internal/password` 按「显式密码 → 绑定条目 → 最近命中 → 库序」生成候选，全局串行，先列表探针再单条目测试，命中后更新 `lastUsedAt` 并写入 `archive-meta` 绑定。job 层在进入解压槽前调用试库：命中才带密码解压，全败转 `waiting_password`；候选验证由 `password.Service` 全局串行、不占并发槽，补密码先在 queued 内验证再占槽。`POST /api/jobs/password` 批量补密码并回原 order，`save` 为真时写入密码库。
 
-**尚未实现、但在规格与 ADR 中已定型的部分**：R5 编码修复（T7）、压缩（T10）、密码库与任务层的接线（补密码续跑、试库设置）、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、diagnostics、`/api/jobs` 系列与密码库端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
+**尚未实现、但在规格与 ADR 中已定型的部分**：R5 编码修复（T7）、压缩（T10）、`/api/prefs` 与试库开关持久化、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、diagnostics、`/api/jobs` 系列（含补密码）与密码库端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
 
 ## 领域文档与协作流程
 

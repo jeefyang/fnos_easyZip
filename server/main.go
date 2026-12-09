@@ -26,6 +26,7 @@ import (
 	"easyzip/internal/httpapi"
 	"easyzip/internal/identity"
 	"easyzip/internal/job"
+	"easyzip/internal/password"
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
 	"easyzip/internal/store"
@@ -86,7 +87,9 @@ func main() {
 	users := authz.NewUserDirs(data)
 	access := authz.New(guard, platformClient)
 	eng := engine.NewManager(engine.Discover(firstNonEmpty(os.Getenv("TRIM_APPDEST"), ".")), 0)
+	vaultSvc := vault.New(st)
 	jobs := job.NewManager(st, access, extract.New(eng, access), 2)
+	jobs.SetPasswordTrier(password.New(st, vaultSvc, eng))
 
 	srv := &httpapi.Server{
 		Version:             version,
@@ -98,7 +101,7 @@ func main() {
 		Guard:               guard,
 		Platform:            platformClient,
 		Jobs:                jobs,
-		Vault:               vault.New(st),
+		Vault:               vaultSvc,
 		StartedAt:           time.Now(),
 	}
 	if *socket == "" && *devUser > 0 {

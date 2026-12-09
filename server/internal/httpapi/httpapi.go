@@ -90,6 +90,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/fs/scan", s.handleFSScan)
 	mux.HandleFunc("POST /api/jobs", s.handleJobsCreate)
 	mux.HandleFunc("GET /api/jobs", s.handleJobsList)
+	mux.HandleFunc("POST /api/jobs/password", s.handleJobsPassword)
 	mux.HandleFunc("POST /api/jobs/reorder", s.handleJobsReorder)
 	mux.HandleFunc("POST /api/jobs/clear-finished", s.handleJobsClearFinished)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleJobGet)
