@@ -142,10 +142,11 @@ FnSmartZIP 是 GPL-3.0，只作行为参照、不复制代码（fnsmart）。唯
 | rar（RAR4）、rar5 | 是 | 是 | 是 | 加密→7zz；非加密→unrar → 7zz |
 | tar、tar.gz/.tgz、tar.bz2、tar.xz | 是 | 否 | 是 | 7zz → libarchive |
 | tar.zst / .tzst | ⚠️ 可能要解两层 | 否 | 是（一步） | libarchive → 7zz 两层 |
-| tar.lz4 | 否 | 否 | 是（需 liblz4） | libarchive |
+| tar.lz4 | 否 | 否 | 是（需 liblz4） | Go 原生 → libarchive |
 | gz / bz2 / xz 裸流 | 是 | 否 | 是 | 7zz |
-| zst 裸流 | 是（只读） | 否 | 是 | 7zz |
-| lz4 裸流 | 否 | 否 | 是（需 liblz4） | libarchive |
+| zst 裸流 | 是（只读） | 否 | 是 | 7zz → Go 原生 |
+| lz4 裸流 | 否 | 否 | 是（需 liblz4） | Go 原生 → libarchive |
+| br 裸流 / tar.br | 否 | 否 | 视构建而定 | Go 原生 |
 | cab / iso / lzh / cpio / rpm / deb / xar | 是 | 否 | 是 | 7zz → libarchive |
 | arj | 是 | 否 | 否 | 7zz |
 | 数字卷 .001（含 .7z.001、.zip.001） | 是 | 否 | 否（Seek error） | 7zz |
@@ -153,6 +154,8 @@ FnSmartZIP 是 GPL-3.0，只作行为参照、不复制代码（fnsmart）。唯
 | .rar + .r00 | 是 | 是 | 未实测 | unrar → 7zz |
 
 依据：engine-matrix §2；默认顺序见 engine-matrix §8。wim 三方里只有 7zz 能解（engine-matrix §2）。
+
+T10 起 Go 原生库可读 zst/lz4/br 与 tar.lz4/tar.br：lz4 家族不再依赖随包 libarchive 是否编入 liblz4；br/tar.br 只有 Go 原生能读。原生读取只按表中的顺序参与，不在运行时猜「哪个先成功算哪个」。
 
 三条硬约束：
 
@@ -426,7 +429,7 @@ R2 失败不丢作业：补密码后从 R1 重新开始，jobId 与队列位置�
 | 高级参数 | 字典、固实只对 7z；7z 的 Deflate 参数映射到 LZMA2，zip 的 LZMA2 映射到 Deflate；其余格式忽略分卷 | （z100-src §8.6） |
 | 加密 | 7z 用 AES-256（只有 7zz 能写加密 7z）；zip AES-128/256；密码走 stdin（裸 -p 触发提示）；设密码二次确认 | （#7）（engine-matrix §3）（z100-src §8.6）（#14㉖） |
 | 文件名加密 | -mhe 只有 7zz 支持，首版置灰占位，不提供 | （#3④）（#7）（engine-matrix §3） |
-| 分卷 | 只有 7z 与 zip，-v 产出 .001 族；其它格式提示「分卷大小将被忽略」 | （engine-matrix §3）（z100-src §8.6） |
+| 分卷 | 只有 7z 与 zip，-v 产出 .001 族；其它格式传正值返回 400 `SPLIT_UNSUPPORTED` | （engine-matrix §3）（z100-src §8.6）（§9.2.2） |
 | 压缩后校验 | 「完成后测试完整性」开关，命中则跑 7zz t | （#3④）（z100-src §2.2） |
 | 成功后删除源 | 原型里置灰占位，首版不启用 | （#3④） |
 
@@ -479,6 +482,8 @@ R2 失败不丢作业：补密码后从 R1 重新开始，jobId 与队列位置�
 | waiting_password | 保留任务与队列位置，试过集合清零，重新要密码（#10 Q1） |
 
 SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没有来得及写下一个 phase。清理只针对任务元数据里登记为属于该 job 的临时目录；绝不扫描或删除未知的 `.easyzip-tmp-*`，永不自动删除最终输出目录（#10 Q10）。
+
+压缩任务不落盘密码：重启后 queued 的加密压缩任务不能安全续跑（继续会产出未加密包），按 failed + `PASSWORD_REQUIRED` 收敛，补密码后重试；running 的压缩任务判 `INTERRUPTED`，删除登记过的 `<目标>.easyzip-part` 及其 `.001…` 分卷。
 
 热更边界：管理员触发前后端热更时只等当前 `running`（解压、落位、删源），不等 `queued`；`waiting_password` 不算运行；全部 running 结束后 `syscall.Exec` 原地换进程，新进程重载任务元数据与队列，queued 继续（#10 Q11）。热更不给 STALLED 单独超时，交给 30 分钟看门狗。
 

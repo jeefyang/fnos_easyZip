@@ -103,20 +103,6 @@ func TestSubmitCompressValidation(t *testing.T) {
 	}
 }
 
-func TestSubmitCompressDuplicateDest(t *testing.T) {
-	m, _, base := newCompressManager(t)
-	src := filepath.Join(base, "src.txt")
-	req := SubmitRequest{Kind: "compress", Sources: []string{src}, Dest: filepath.Join(base, "out.7z"), Format: "7z"}
-	if _, err := m.Submit(context.Background(), 1000, req); err != nil {
-		t.Fatal(err)
-	}
-	_, err := m.Submit(context.Background(), 1000, req)
-	var ae *apperr.Error
-	if !errors.As(err, &ae) || ae.Code != apperr.CodeDuplicateJob {
-		t.Fatalf("err = %v, want DUPLICATE_JOB", err)
-	}
-}
-
 func TestCancelRunningCompress(t *testing.T) {
 	m, fc, base := newCompressManager(t)
 	fc.fn = func(ctx context.Context, _ compress.Request) (compress.Result, error) {

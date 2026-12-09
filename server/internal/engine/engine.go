@@ -73,6 +73,9 @@ type TestRequest struct {
 	Password string
 	Entries  []string
 	Format   string
+	// OnProgress 只在 7zz 校验时收到输出行；压缩后的完整性测试用它
+	// 刷新任务进度，避免长时间校验被看门狗误判（SPEC §7.3）。
+	OnProgress func(Progress)
 }
 
 // ExtractRequest 解压请求。Encrypted 由调用方从列包结果带入；为 true 时
@@ -361,12 +364,14 @@ func (m *Manager) candidatesFor(f, archive string, encrypted bool) []Engine {
 	switch f {
 	case "tar.zst":
 		return []Engine{m.bsdtar()}
-	case "tar.lz4", "tar.br":
+	case "tar.lz4", "lz4":
+		// Go 原生 lz4 不依赖随包 bsdtar 是否编入 liblz4，列为主引擎；
+		// bsdtar 保留为兜底（SPEC §5.1，T10）。
 		return []Engine{m.native(), m.bsdtar()}
-	case "zst":
-		return []Engine{m.native(), m.sevenZip()}
-	case "lz4", "br":
+	case "tar.br", "br":
 		return []Engine{m.native()}
+	case "zst":
+		return []Engine{m.sevenZip(), m.native()}
 	case "rar":
 		if encrypted {
 			return []Engine{m.sevenZip()}

@@ -19,8 +19,11 @@ func sevenZipListArgs(archive string) []string {
 	return []string{"l", "-slt", "-sccUTF-8", "-bsp0", archive}
 }
 
+// 压缩后完整性校验与解压共用进度解析：-bsp1 让 7zz 输出百分比，
+// 任务层据此刷新 LastProgressAt，长时间校验不会误判停滞（SPEC §7.3）。
+// -bso0 继续屏蔽普通消息，避免包内文件名混进错误归因。
 func sevenZipTestArgs(archive string, entries []string) []string {
-	args := []string{"t", "-bso0", "-bsp0", archive}
+	args := []string{"t", "-bso0", "-bsp1", archive}
 	return withEntries(args, entries)
 }
 
@@ -64,6 +67,7 @@ func sevenZipCompressArgs(req CompressRequest) ([]string, error) {
 		}
 	}
 	// 文件名加密 -mhe 首版不提供（SPEC §7.1），不传该开关。
+	// 7z 的 Deflate 参数映射到 LZMA2；zip 的 LZMA2 映射到 Deflate（SPEC §7.1）。
 	if format == "7z" {
 		method, err := sevenZipMethod(req.Method)
 		if err != nil {
@@ -83,22 +87,41 @@ func sevenZipCompressArgs(req CompressRequest) ([]string, error) {
 			args = append(args, "-md="+strings.TrimSpace(req.Dictionary))
 		}
 	}
+	if format == "zip" {
+		method, err := zipMethod(req.Method)
+		if err != nil {
+			return nil, err
+		}
+		if method != "" {
+			args = append(args, "-mm="+method)
+		}
+	}
 	args = append(args, req.Dest)
 	return append(args, req.Sources...), nil
 }
 
-// sevenZipMethod 按 SPEC §7.1 映射方法：7z 的 Deflate 落到 LZMA2，
-// zip 的 LZMA2 落到 Deflate；空值表示使用引擎默认。
+// sevenZipMethod 按 SPEC §7.1 映射 7z 方法：Deflate 落到 LZMA2；
+// 空值表示使用引擎默认。
 func sevenZipMethod(method string) (string, error) {
 	m := strings.ToLower(strings.TrimSpace(method))
 	switch m {
 	case "":
 		return "", nil
-	case "lzma2":
+	case "lzma2", "deflate":
 		return "lzma2", nil
-	case "deflate":
-		// 7z 不支持 Deflate，按规格映射到 LZMA2。
-		return "lzma2", nil
+	default:
+		return "", apperrUnsupported()
+	}
+}
+
+// zipMethod 按 SPEC §7.1 映射 zip 方法：LZMA2 落到 Deflate；
+// 空值表示使用引擎默认（同样是 Deflate）。
+func zipMethod(method string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "":
+		return "", nil
+	case "lzma2", "deflate":
+		return "Deflate", nil
 	default:
 		return "", apperrUnsupported()
 	}

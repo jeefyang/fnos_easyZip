@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"easyzip/internal/apperr"
-	"easyzip/internal/engine"
 )
 
 // runCompress 执行一个压缩作业。压缩与解压共用并发槽；阶段恒为 null，
@@ -13,28 +12,31 @@ import (
 func (m *Manager) runCompress(ctx context.Context, id string) {
 	m.mu.Lock()
 	j := m.jobs[id]
-	if j == nil || m.comp == nil {
+	if j == nil {
 		m.finishRunningLocked(id)
 		m.mu.Unlock()
+		return
+	}
+	if m.comp == nil {
+		// 配置缺失不应让任务永远停在 running；按内部错误收敛。
+		now := m.now().UTC()
+		j.State = StateFailed
+		j.EndedAt = &now
+		j.Progress = nil
+		j.CurrentFile = nil
+		j.Error = &Error{Code: string(apperr.CodeInternal), Message: "压缩服务未配置", Hint: "反馈诊断信息"}
+		m.finishRunningLocked(id)
+		m.pruneHistoryLocked(j.OwnerUID)
+		_ = m.persistLocked(j.OwnerUID)
+		m.mu.Unlock()
+		m.wakeLocked()
 		return
 	}
 	req := m.compressRequest(j)
 	comp := m.comp
 	m.mu.Unlock()
 
-	req.OnProgress = func(p engine.Progress) {
-		m.mu.Lock()
-		if cur := m.jobs[id]; cur != nil {
-			cur.LastProgressAt = m.now()
-			// Percent < 0 表示引擎只有文字；不伪造进度（SPEC §8.1）。
-			if p.Percent < 0 {
-				cur.Progress = nil
-			} else {
-				cur.Progress = &Progress{Percent: p.Percent}
-			}
-		}
-		m.mu.Unlock()
-	}
+	req.OnProgress = m.progressCallback(id)
 	req.OnPrepare = func(part string) {
 		m.mu.Lock()
 		if cur := m.jobs[id]; cur != nil {

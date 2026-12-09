@@ -128,9 +128,6 @@ func (m *Manager) submitCompress(ctx context.Context, uid int, req SubmitRequest
 	if err := m.ensureLoadedLocked(uid); err != nil {
 		return out, err
 	}
-	if m.findActiveDestLocked(uid, final) != "" {
-		return out, apperr.New(apperr.CodeDuplicateJob, "相同输出已在队列", "等待该任务完成或换一个文件名")
-	}
 	now := m.now().UTC()
 	j := &Job{
 		ID:             m.idgen(now),
@@ -167,20 +164,6 @@ func (m *Manager) submitCompress(ctx context.Context, uid int, req SubmitRequest
 	return out, nil
 }
 
-// findActiveDestLocked 报告同用户是否已有指向同一输出路径的活动压缩作业。
-func (m *Manager) findActiveDestLocked(uid int, dest string) string {
-	for _, id := range m.userJobs[uid] {
-		j := m.jobs[id]
-		if j == nil || j.Kind != KindCompress || !j.State.Active() || j.Dest == nil {
-			continue
-		}
-		if *j.Dest == dest {
-			return id
-		}
-	}
-	return ""
-}
-
 // validDictionary 只接受 数字+可选单位，避免把任意字符串拼进 7zz 参数。
 func validDictionary(s string) bool {
 	if s == "" {
@@ -208,7 +191,6 @@ func validDictionary(s string) bool {
 // compressRequest 把任务字段转成压缩服务请求。
 func (m *Manager) compressRequest(j *Job) compress.Request {
 	req := compress.Request{
-		JobID:      j.ID,
 		UID:        j.OwnerUID,
 		Sources:    append([]string(nil), j.Source...),
 		Format:     j.CompressFormat,

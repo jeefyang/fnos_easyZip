@@ -12,6 +12,7 @@ import (
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
+	"easyzip/internal/compress"
 	"easyzip/internal/extract"
 )
 
@@ -426,14 +427,12 @@ func removeJobTemp(j *Job) {
 	}
 }
 
-// removePartFile 只删任务元数据里登记为本次压缩的 .easyzip-part。
+// removePartFile 只删任务元数据里登记为本次压缩的半成品及其分卷。
 func removePartFile(j *Job) {
 	if j.PartPath == "" {
 		return
 	}
-	if err := os.Remove(j.PartPath); err != nil && !os.IsNotExist(err) {
-		slog.Warn("清理压缩半成品失败", "job", j.ID, "part", j.PartPath, "err", err)
-	}
+	compress.RemovePart(j.PartPath)
 	j.PartPath = ""
 }
 

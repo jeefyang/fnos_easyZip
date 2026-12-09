@@ -844,12 +844,6 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 			m.mu.Unlock()
 			return nil, apperr.New(apperr.CodePasswordRequired, "加密压缩的密码未保留", "重新提交压缩任务并输入密码")
 		}
-		if j.Dest != nil {
-			if other := m.findActiveDestLocked(j.OwnerUID, *j.Dest); other != "" && other != j.ID {
-				m.mu.Unlock()
-				return nil, apperr.New(apperr.CodeJobStateConflict, "相同输出已在队列", "等待该任务完成")
-			}
-		}
 		j.State = StateQueued
 		j.Progress = nil
 		j.CurrentFile = nil

@@ -143,11 +143,12 @@ func TestCompressArgs(t *testing.T) {
 
 	zipArgs, err := sevenZipCompressArgs(CompressRequest{
 		Sources: []string{"a.txt"}, Dest: "/data/a.zip", Format: "zip", Password: "pw", SplitSize: "1g",
+		Method: "lzma2",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"-mem=AES256", "-v1g", "-p"} {
+	for _, want := range []string{"-mem=AES256", "-v1g", "-p", "-mm=Deflate"} {
 		if !containsArg(zipArgs, want) {
 			t.Fatalf("zip missing %q in %v", want, zipArgs)
 		}
@@ -171,6 +172,9 @@ func TestCompressArgs(t *testing.T) {
 	}
 	if _, err := sevenZipCompressArgs(CompressRequest{Format: "7z", Method: "bzip2"}); err == nil {
 		t.Fatal("unknown method must be rejected")
+	}
+	if _, err := sevenZipCompressArgs(CompressRequest{Format: "zip", Method: "bzip2"}); err == nil {
+		t.Fatal("unknown zip method must be rejected")
 	}
 }
 

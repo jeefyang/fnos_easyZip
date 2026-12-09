@@ -159,13 +159,13 @@ func (n *nativeEngine) compressStream(ctx context.Context, req CompressRequest, 
 		if ctx.Err() != nil {
 			return apperrCancelled()
 		}
-		return apperr.Wrap(copyErr, "读取压缩源失败")
+		return compressError(copyErr)
 	}
 	if closeSinkErr != nil {
-		return writeError(closeSinkErr)
+		return compressError(closeSinkErr)
 	}
 	if closeOutErr != nil {
-		return writeError(closeOutErr)
+		return compressError(closeOutErr)
 	}
 	if onProgress != nil {
 		onProgress(Progress{Percent: 100})
@@ -205,10 +205,7 @@ func (n *nativeEngine) compressTar(ctx context.Context, req CompressRequest, onP
 		if ctx.Err() != nil {
 			return apperrCancelled()
 		}
-		if errors.Is(err, syscall.ENOSPC) {
-			return apperrDiskFull()
-		}
-		return apperr.Wrap(err, "压缩失败")
+		return compressError(err)
 	}
 	if onProgress != nil {
 		onProgress(Progress{Percent: 100})
@@ -289,7 +286,7 @@ func totalBytes(sources []string) (int64, error) {
 			return nil
 		})
 		if err != nil {
-			return 0, apperr.Wrap(err, "统计压缩源失败")
+			return 0, compressError(err)
 		}
 	}
 	return total, nil
@@ -386,6 +383,18 @@ func writeError(err error) error {
 		return apperrDiskFull()
 	}
 	return apperr.New(apperr.CodeDestNotWritable, "无法写入压缩结果", "检查目标目录权限或磁盘状态")
+}
+
+// compressError 归因原生压缩链上的读写失败：磁盘满 → DISK_FULL，
+// 权限 → ACL_DENIED，其余按 ENGINE_FAILED 返回，不猜测（SPEC §13）。
+func compressError(err error) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return apperrDiskFull()
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return apperr.New(apperr.CodeACLDenied, "没有权限读取压缩源或写入目标", "检查权限后重试")
+	}
+	return apperrFailed("压缩失败", err)
 }
 
 type nativeReader struct {

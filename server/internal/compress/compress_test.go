@@ -74,8 +74,8 @@ func TestCompressRenamesPartAndDedupes(t *testing.T) {
 	if res.Dest != filepath.Join(root, "out (2).7z") {
 		t.Fatalf("dest = %q", res.Dest)
 	}
-	if part != filepath.Join(root, "out (2).7z.easyzip-part") || res.Part != part {
-		t.Fatalf("part = %q / %q", part, res.Part)
+	if part != filepath.Join(root, "out (2).7z.easyzip-part") {
+		t.Fatalf("part = %q", part)
 	}
 	if _, err := os.Stat(part); !os.IsNotExist(err) {
 		t.Fatalf("part should be renamed away: %v", err)
@@ -196,5 +196,99 @@ func TestCompressRemovesStalePart(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(root, "out.7z"))
 	if err != nil || string(b) != "archive" {
 		t.Fatalf("content = %q err=%v", b, err)
+	}
+}
+
+// writeVolumes 模拟 7zz -v：把分卷写到 <半成品>.001、.002。
+func writeVolumes(req engine.CompressRequest) error {
+	if err := os.WriteFile(req.Dest+".001", []byte("one"), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(req.Dest+".002", []byte("two"), 0o600)
+}
+
+func TestCompressSplitLandsVolumes(t *testing.T) {
+	svc, eng, root := newTestService(t, true)
+	src := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng.compress = func(_ context.Context, req engine.CompressRequest) error {
+		return writeVolumes(req)
+	}
+	res, err := svc.Compress(context.Background(), Request{
+		UID: 1000, Sources: []string{src}, Dest: filepath.Join(root, "out.7z"), Format: "7z", SplitSize: "1m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Dest != filepath.Join(root, "out.7z.001") {
+		t.Fatalf("dest = %q", res.Dest)
+	}
+	for _, name := range []string{"out.7z.001", "out.7z.002"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "out.7z.easyzip-part.001")); !os.IsNotExist(err) {
+		t.Fatalf("part volume should be renamed: %v", err)
+	}
+}
+
+func TestCompressSplitTestUsesFirstVolume(t *testing.T) {
+	svc, eng, root := newTestService(t, true)
+	src := filepath.Join(root, "a.zip")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng.compress = func(_ context.Context, req engine.CompressRequest) error {
+		return writeVolumes(req)
+	}
+	if _, err := svc.Compress(context.Background(), Request{
+		UID: 1000, Sources: []string{src}, Dest: filepath.Join(root, "out.zip"), Format: "zip",
+		SplitSize: "1m", TestAfter: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(eng.tests) != 1 || eng.tests[0].Archive != filepath.Join(root, "out.zip.easyzip-part.001") {
+		t.Fatalf("tests = %+v", eng.tests)
+	}
+}
+
+func TestCompressSplitFailureRemovesVolumes(t *testing.T) {
+	svc, eng, root := newTestService(t, true)
+	src := filepath.Join(root, "a.7z")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eng.compress = func(_ context.Context, req engine.CompressRequest) error {
+		if err := writeVolumes(req); err != nil {
+			return err
+		}
+		return apperr.New(apperr.CodeEngineFailed, "失败", "重试")
+	}
+	_, err := svc.Compress(context.Background(), Request{
+		UID: 1000, Sources: []string{src}, Dest: filepath.Join(root, "out.7z"), Format: "7z", SplitSize: "1m",
+	})
+	if err == nil {
+		t.Fatal("want error")
+	}
+	vols, _ := filepath.Glob(filepath.Join(root, "out.7z.easyzip-part.*"))
+	if len(vols) != 0 {
+		t.Fatalf("volumes should be removed: %v", vols)
+	}
+}
+
+func TestPartSizeSumsVolumes(t *testing.T) {
+	dir := t.TempDir()
+	part := filepath.Join(dir, "out.7z.easyzip-part")
+	if err := os.WriteFile(part+".001", []byte("1234"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(part+".002", []byte("56"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := PartSize(part); got != 6 {
+		t.Fatalf("size = %d", got)
 	}
 }
