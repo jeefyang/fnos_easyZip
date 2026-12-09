@@ -47,7 +47,8 @@ func (s State) Reorderable() bool {
 type Kind string
 
 const (
-	KindExtract Kind = "extract"
+	KindExtract  Kind = "extract"
+	KindCompress Kind = "compress"
 )
 
 // Error 是 failed 任务的错误对象。
@@ -125,6 +126,19 @@ type Job struct {
 	// 是数据损坏；仅 waiting_password 有意义（SPEC §6.4）。
 	PasswordConflict bool      `json:"passwordConflict,omitempty"`
 	RetryAt          time.Time `json:"-"`
+	// 压缩作业的执行参数；不进入 Job 接口契约。
+	CompressFormat string `json:"-"`
+	CompressLevel  int    `json:"-"`
+	SplitSize      string `json:"-"`
+	CompressMethod string `json:"-"`
+	CompressSolid  *bool  `json:"-"`
+	CompressDict   string `json:"-"`
+	TestAfter      bool   `json:"-"`
+	// PasswordSet 记录入队时是否带了密码。密码本身不落盘；重启后无法恢复
+	// 加密压缩，只能判失败让用户重新提交。
+	PasswordSet bool `json:"-"`
+	// PartPath 是本次压缩的半成品；取消与重启恢复按它清理（SPEC §15 C9）。
+	PartPath string `json:"-"`
 	// LastProgressAt 是运行中最近一次阶段、进度、落点或删源进展的时间，
 	// 只用于 30 分钟停滞看门狗；不落盘（SPEC §8.1）。
 	LastProgressAt time.Time `json:"-"`

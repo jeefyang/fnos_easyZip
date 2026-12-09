@@ -41,6 +41,14 @@ func (s *Server) handleJobsCreate(w http.ResponseWriter, r *http.Request) {
 		FailApp(w, err)
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Kind), "compress") {
+		if len(res.Jobs) == 0 {
+			Fail(w, http.StatusInternalServerError, string(apperr.CodeInternal), "压缩任务未创建", "反馈诊断信息")
+			return
+		}
+		WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: map[string]any{"job": res.Jobs[0]}})
+		return
+	}
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: res})
 }
 

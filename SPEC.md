@@ -856,6 +856,7 @@ chips：全部、进行中、已完成、失败；任务卡含进度、速度、
 | PATH_NOT_FOUND | 404 | 路径不存在 | 「路径不存在」 | （z100-src §1.4） |
 | JOB_NOT_FOUND | 404 | 作业不存在或不属于当前用户 | 「任务不存在」 | （z100-src §1.4）（#10 Q8） |
 | UNSUPPORTED_FORMAT | 415 | 引擎矩阵无可用引擎 | 「不支持这种格式」 | （z100-src §1.4）（#7） |
+| SPLIT_UNSUPPORTED | 400 | 分卷只支持 7z/zip，其它格式传了非零 splitSize | 「该格式不支持分卷」 | （§7.1）（§9.2.2） |
 | DISK_FULL | 507 | 预检不足或 ENOSPC | 「磁盘空间不足」 | （z100-src §1.4）（#10 Q5） |
 | JOB_CANCELLED | 409 | 作业已取消 | 「任务已取消」 | （z100-src §1.4）（#10 Q4） |
 | INTERRUPTED | —（job.error） | 进程重启时 running 阶段被中断，无法按 phase 续做 | 「任务因应用重启而中断」 | （T9）（§8.2） |

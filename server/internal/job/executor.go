@@ -152,7 +152,10 @@ func (m *Manager) startRunLocked(j *Job) context.Context {
 	j.Progress = nil
 	j.CurrentFile = nil
 	// 每次开始执行都是全新尝试：清掉上一次尝试的落点、已删清单与告警。
-	j.Dest = nil
+	// 压缩作业的目标路径在入队时已确定，保留给运行详情展示。
+	if j.Kind != KindCompress {
+		j.Dest = nil
+	}
 	j.Deleted = nil
 	j.Warnings = []Warning{}
 	j.ValidatePassword = false
@@ -475,6 +478,11 @@ func (m *Manager) run(ctx context.Context, id string) {
 	if j == nil {
 		m.finishRunningLocked(id)
 		m.mu.Unlock()
+		return
+	}
+	if j.Kind == KindCompress {
+		m.mu.Unlock()
+		m.runCompress(ctx, id)
 		return
 	}
 	req := extract.Request{

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"easyzip/internal/authz"
+	"easyzip/internal/compress"
 	"easyzip/internal/engine"
 	"easyzip/internal/extract"
 	"easyzip/internal/httpapi"
@@ -90,6 +91,7 @@ func main() {
 	vaultSvc := vault.New(st)
 	jobs := job.NewManager(st, access, extract.New(eng, access), 2)
 	jobs.SetPasswordTrier(password.New(st, vaultSvc, eng))
+	jobs.SetCompressor(compress.New(eng, access))
 
 	srv := &httpapi.Server{
 		Version:             version,

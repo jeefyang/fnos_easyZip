@@ -38,7 +38,8 @@ func withEntries(args, entries []string) []string {
 }
 
 func sevenZipCompressArgs(req CompressRequest) ([]string, error) {
-	t, ok := sevenZipType(normalizeFormat(req.Format))
+	format := normalizeFormat(req.Format)
+	t, ok := sevenZipType(format)
 	if !ok {
 		return nil, apperrUnsupported()
 	}
@@ -47,20 +48,60 @@ func sevenZipCompressArgs(req CompressRequest) ([]string, error) {
 		level = 5
 	}
 	args := []string{"a", "-t" + t, "-mx=" + strconv.Itoa(level), "-bsp1", "-bb1"}
-	if normalizeFormat(req.Format) == "7z" || normalizeFormat(req.Format) == "zip" {
+	if format == "7z" || format == "zip" {
 		args = append(args, "-mmt=on")
 	}
-	if req.SplitSize != "" {
+	// 分卷只有 7z 与 zip；其它格式即便传了也忽略（SPEC §7.1）。
+	if req.SplitSize != "" && (format == "7z" || format == "zip") {
 		args = append(args, "-v"+req.SplitSize)
 	}
-	if req.Password != "" {
+	if req.Password != "" && (format == "7z" || format == "zip") {
+		// 裸 -p 触发提示并从 stdin 读密码，密码不进 argv（ADR-0007）。
 		args = appendPasswordFlag(args, req.Password)
-		if normalizeFormat(req.Format) == "7z" {
-			args = append(args, "-mhe=on")
+		if format == "zip" {
+			// zip 默认 ZipCrypto；SPEC §7.1 要求 AES-128/256，取 AES-256。
+			args = append(args, "-mem=AES256")
+		}
+	}
+	// 文件名加密 -mhe 首版不提供（SPEC §7.1），不传该开关。
+	if format == "7z" {
+		method, err := sevenZipMethod(req.Method)
+		if err != nil {
+			return nil, err
+		}
+		if method != "" {
+			args = append(args, "-m0="+method)
+		}
+		if req.Solid != nil {
+			if *req.Solid {
+				args = append(args, "-ms=on")
+			} else {
+				args = append(args, "-ms=off")
+			}
+		}
+		if strings.TrimSpace(req.Dictionary) != "" {
+			args = append(args, "-md="+strings.TrimSpace(req.Dictionary))
 		}
 	}
 	args = append(args, req.Dest)
 	return append(args, req.Sources...), nil
+}
+
+// sevenZipMethod 按 SPEC §7.1 映射方法：7z 的 Deflate 落到 LZMA2，
+// zip 的 LZMA2 落到 Deflate；空值表示使用引擎默认。
+func sevenZipMethod(method string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(method))
+	switch m {
+	case "":
+		return "", nil
+	case "lzma2":
+		return "lzma2", nil
+	case "deflate":
+		// 7z 不支持 Deflate，按规格映射到 LZMA2。
+		return "lzma2", nil
+	default:
+		return "", apperrUnsupported()
+	}
 }
 
 func sevenZipType(format string) (string, bool) {

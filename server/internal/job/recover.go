@@ -168,6 +168,7 @@ func (m *Manager) recoverUserLocked(uid int, allowed map[string]bool, denied map
 			changed = m.convergeRunningLocked(j, now) || changed
 		case StateCancelling:
 			removeJobTemp(j)
+			removePartFile(j)
 			j.State = StateCancelled
 			j.EndedAt = &now
 			j.Phase = nil
@@ -189,6 +190,19 @@ func (m *Manager) recoverUserLocked(uid int, allowed map[string]bool, denied map
 				changed = true
 			}
 		case StateQueued:
+			if j.Kind == KindCompress && j.PasswordSet {
+				// 密码不落盘；重启后无法恢复加密压缩，判失败让用户重新提交。
+				j.State = StateFailed
+				j.EndedAt = &now
+				j.PartPath = ""
+				j.Error = &Error{
+					Code:    string(apperr.CodePasswordRequired),
+					Message: "应用重启后无法恢复加密压缩",
+					Hint:    "重新提交压缩任务并输入密码",
+				}
+				changed = true
+				continue
+			}
 			if j.Phase != nil || j.Progress != nil || j.CurrentFile != nil {
 				j.Phase = nil
 				j.Progress = nil
@@ -202,6 +216,12 @@ func (m *Manager) recoverUserLocked(uid int, allowed map[string]bool, denied map
 
 // convergeRunningLocked 只认磁盘上的 phase，不猜进程状态。
 func (m *Manager) convergeRunningLocked(j *Job, now time.Time) bool {
+	if j.Kind == KindCompress {
+		// 压缩没有 phase；进程已中断，清本次半成品并判失败（SPEC §8.2）。
+		removePartFile(j)
+		m.markInterruptedLocked(j, now)
+		return true
+	}
 	phase := ""
 	if j.Phase != nil {
 		phase = *j.Phase
@@ -337,7 +357,10 @@ func (m *Manager) markInterruptedLocked(j *Job, now time.Time) {
 	removeJobTemp(j)
 	j.State = StateFailed
 	j.EndedAt = &now
-	j.Dest = nil
+	// 压缩的输出路径入队即确定，中断后仍应展示；解压的落点未产生则清空。
+	if j.Kind != KindCompress {
+		j.Dest = nil
+	}
 	j.LandingDev = 0
 	j.LandingIno = 0
 	j.LandingHasID = false
@@ -401,6 +424,17 @@ func removeJobTemp(j *Job) {
 	if err := extract.RemoveTemp(j.BaseDir, j.ID); err != nil {
 		slog.Warn("清理任务临时目录失败", "job", j.ID, "base", j.BaseDir, "err", err)
 	}
+}
+
+// removePartFile 只删任务元数据里登记为本次压缩的 .easyzip-part。
+func removePartFile(j *Job) {
+	if j.PartPath == "" {
+		return
+	}
+	if err := os.Remove(j.PartPath); err != nil && !os.IsNotExist(err) {
+		slog.Warn("清理压缩半成品失败", "job", j.ID, "part", j.PartPath, "err", err)
+	}
+	j.PartPath = ""
 }
 
 // pruneHistoryLocked 只淘汰最旧的终态任务，绝不淘汰活动任务。

@@ -66,10 +66,13 @@ type ListRequest struct {
 }
 
 // TestRequest 测试压缩包完整性；Entries 非空时只测指定条目（密码预检）。
+// Format 供压缩落名前测试半成品使用：半成品名以 .easyzip-part 结尾，
+// 无法按扩展名识别格式。
 type TestRequest struct {
 	Archive  string
 	Password string
 	Entries  []string
+	Format   string
 }
 
 // ExtractRequest 解压请求。Encrypted 由调用方从列包结果带入；为 true 时
@@ -84,13 +87,16 @@ type ExtractRequest struct {
 
 // CompressRequest 压缩请求。Dest 是完整输出路径，扩展名由调用方拼好。
 type CompressRequest struct {
-	Sources   []string
-	Dest      string
-	Format    string // 7z|zip|tar|tar.gz|tar.zst 等
-	Password  string
-	SplitSize string
-	Level     int
-	WorkDir   string
+	Sources    []string
+	Dest       string
+	Format     string // 7z|zip|tar|tar.gz|tar.zst 等
+	Password   string
+	SplitSize  string
+	Level      int
+	Method     string // 仅 7z/zip：lzma2|deflate，按 SPEC §7.1 互相映射
+	Solid      *bool  // 仅 7z：固实压缩
+	Dictionary string // 仅 7z：字典大小，如 64m
+	WorkDir    string
 }
 
 // Engine 是单个引擎的统一接口。
@@ -233,7 +239,11 @@ func (m *Manager) List(ctx context.Context, req ListRequest) (ListResult, error)
 }
 
 func (m *Manager) Test(ctx context.Context, req TestRequest) error {
-	cands, err := m.route(req.Archive, m.candidates(req.Archive, req.Password != ""))
+	format := normalizeFormat(req.Format)
+	if format == "" {
+		format = archiveFormat(req.Archive)
+	}
+	cands, err := m.route(req.Archive, m.candidatesFor(format, req.Archive, req.Password != ""))
 	if err != nil {
 		return err
 	}
@@ -288,10 +298,12 @@ func (m *Manager) Compress(ctx context.Context, req CompressRequest, onProgress 
 		return apperr.New(apperr.CodeInternal, "压缩目标为空", "请重新选择输出位置")
 	}
 	switch format {
-	case "7z", "zip", "tar", "gz", "bz2", "xz", "zst":
+	case "7z", "zip", "tar", "gz", "bz2", "xz":
 		return m.sevenZip().Compress(ctx, req, onProgress)
-	case "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lz4":
+	case "tar.gz", "tar.bz2", "tar.xz", "tar.zst":
 		return m.bsdtar().Compress(ctx, req, onProgress)
+	case "zst", "lz4", "br", "tar.lz4", "tar.br":
+		return m.native().Compress(ctx, req, onProgress)
 	default:
 		return apperr.New(apperr.CodeUnsupportedFormat, "暂不支持写出这种格式", "首版压缩格式见设置页说明")
 	}
@@ -342,10 +354,17 @@ func (m *Manager) route(archive string, cands []Engine) ([]Engine, error) {
 // candidates 返回按优先级排序的引擎。RAR5 非加密也先走 7zz（unrar 会截断
 // 非法 UTF-8 名）；RAR4 非加密才把 unrar 放前面。解压才按加密状态收窄。
 func (m *Manager) candidates(archive string, encrypted bool) []Engine {
-	f := archiveFormat(archive)
+	return m.candidatesFor(archiveFormat(archive), archive, encrypted)
+}
+
+func (m *Manager) candidatesFor(f, archive string, encrypted bool) []Engine {
 	switch f {
-	case "tar.zst", "tar.lz4":
+	case "tar.zst":
 		return []Engine{m.bsdtar()}
+	case "tar.lz4", "tar.br":
+		return []Engine{m.native(), m.bsdtar()}
+	case "zst":
+		return []Engine{m.native(), m.sevenZip()}
 	case "lz4", "br":
 		return []Engine{m.native()}
 	case "rar":

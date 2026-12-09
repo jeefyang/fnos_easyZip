@@ -17,6 +17,7 @@ const (
 	CodeDestNotWritable   Code = "DEST_NOT_WRITABLE"
 	CodeDestNotEmpty      Code = "DEST_NOT_EMPTY"
 	CodeUnsupportedFormat Code = "UNSUPPORTED_FORMAT"
+	CodeSplitUnsupported  Code = "SPLIT_UNSUPPORTED"
 	CodeArchiveCorrupt    Code = "ARCHIVE_CORRUPT"
 	CodeMissingVolume     Code = "MISSING_VOLUME"
 	CodePasswordRequired  Code = "PASSWORD_REQUIRED"
