@@ -224,17 +224,21 @@ func TestFixDirRenamesRawNames(t *testing.T) {
 	}
 }
 
-func TestDetectDir(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows 文件名使用 UTF-16，无法表示非法 UTF-8 原始字节；该用例在 Linux 上有意义")
-	}
+func TestApplyRenamesAddsSuffixOnConflict(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, gbkName), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	from := filepath.Join(dir, "raw")
+	to := filepath.Join(dir, "decoded.txt")
+	for _, p := range []string{from, to} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	det := DetectDir(dir)
-	if !det.NeedsFix || det.Encoding != "gb18030" {
-		t.Fatalf("detect dir = %+v", det)
+	applied, failed := applyRenames([]Rename{{From: from, To: to}}, "utf-8")
+	if applied != 1 || failed != 0 {
+		t.Fatalf("applied=%d failed=%d", applied, failed)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "decoded.txt (2)")); err != nil {
+		t.Fatalf("conflict should add suffix: %v", err)
 	}
 }
 
@@ -260,5 +264,32 @@ func TestAnalyzeSuspectedBand(t *testing.T) {
 	det := Analyze([][]byte{{0x81, 0x1F}}, nil, "")
 	if det.NeedsFix || !det.Suspected || det.Confidence < SuspectThreshold || det.Confidence >= AutoFixThreshold {
 		t.Fatalf("suspected result = %+v", det)
+	}
+}
+
+func TestAnalyzeBig5AutoFix(t *testing.T) {
+	// 单个 Big5 名在 GB18030 下也能全解码（同分），多个名联合投票才能区分；
+	// 这是 SPEC §6.7 规定的平票规则。
+	names := []string{"測試文件.txt", "繁體中文.doc", "資料夾/"}
+	var raws [][]byte
+	for _, n := range names {
+		raws = append(raws, encode(t, "big5", n))
+	}
+	det := Analyze(raws, []byte("archive"), "")
+	if det.Encoding != "big5" || !det.NeedsFix || det.Manual {
+		t.Fatalf("big5 auto detection = %+v", det)
+	}
+}
+
+func TestAnalyzeCP932AutoFix(t *testing.T) {
+	// 半角片假名单独成字节（0xB1）在 GB18030/Big5/CP949 下解不开，
+	// CP932 可正确解码，因此能自动判定。
+	raw := []byte{0xB1, 0x20, '.', 't', 'x', 't'}
+	det := Analyze([][]byte{raw}, nil, "")
+	if det.Encoding != "cp932" || !det.NeedsFix {
+		t.Fatalf("cp932 auto detection = %+v", det)
+	}
+	if got := DisplayName(raw, det.Encoding); got != "ｱ .txt" {
+		t.Fatalf("display = %q", got)
 	}
 }

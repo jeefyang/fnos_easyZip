@@ -98,11 +98,9 @@ func (s *Server) handleArchiveEntries(w http.ResponseWriter, r *http.Request) {
 	uidKey := strconv.Itoa(id.UID)
 	fp := s.fingerprintOf(group.First)
 	if manual == "" && s.Store != nil {
-		if meta, err := s.Store.LoadArchiveMeta(uidKey); err == nil {
-			if enc, found := meta.LookupEncoding(fp); found {
-				if canon, ok := codepage.Canonical(enc); ok && canon != "auto" {
-					manual = canon
-				}
+		if enc, found, err := s.Store.Encoding(uidKey, fp); err == nil && found {
+			if canon, ok := codepage.Canonical(enc); ok && canon != "auto" {
+				manual = canon
 			}
 		}
 	}
@@ -139,8 +137,8 @@ func (s *Server) handleArchiveEntries(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-	} else if res.Encoding != "" && res.Encoding != "utf-8" && res.Confidence >= codepage.SuspectThreshold {
-		enc = res.Encoding
+	} else {
+		enc = codepage.DisplayEncoding(res.Encoding, res.Confidence)
 	}
 
 	total := len(res.Entries)

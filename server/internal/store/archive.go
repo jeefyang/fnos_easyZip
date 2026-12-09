@@ -111,6 +111,19 @@ func (s *Store) TouchPassword(uid, fingerprint string, at time.Time) error {
 	})
 }
 
+// Encoding 返回某个内容指纹记住的手动编码；没有记忆时返回 false。
+func (s *Store) Encoding(uid, fingerprint string) (string, bool, error) {
+	if fingerprint == "" {
+		return "", false, nil
+	}
+	m, err := s.LoadArchiveMeta(uid)
+	if err != nil {
+		return "", false, err
+	}
+	enc, ok := m.LookupEncoding(fingerprint)
+	return enc, ok, nil
+}
+
 // LookupEncoding 返回某个内容指纹的手动编码。
 func (m ArchiveMeta) LookupEncoding(fingerprint string) (string, bool) {
 	if m.Encoding == nil {

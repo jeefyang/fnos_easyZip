@@ -326,8 +326,10 @@ func FixDir(root string, stem []byte, manual string) (FixReport, error) {
 			return nil
 		}
 		paths = append(paths, path)
-		if len(names) < sampleLimit {
-			names = append(names, []byte(d.Name()))
+		// 只采样非合法 UTF-8 的名字：合法名不参与打分（SPEC §6.7），
+		// 先收集它们会挤占采样名额、让判定看不到乱码项。
+		if name := []byte(d.Name()); !utf8.Valid(name) && len(names) < sampleLimit {
+			names = append(names, name)
 		}
 		return nil
 	})
@@ -390,20 +392,23 @@ func pathDepth(path string) int {
 	return strings.Count(filepath.Clean(path), string(filepath.Separator))
 }
 
-// applyRenames 执行计划。源不存在或目标已存在时跳过，不覆盖；单个失败继续。
+// applyRenames 执行计划。重命名冲突按 SPEC §6.8 加 (2)、(3)… 序号，不覆盖；
+// 源不存在时跳过，单个失败继续。
 func applyRenames(plan []Rename, enc string) (applied, failed int) {
 	for _, r := range plan {
 		if _, err := os.Lstat(r.From); err != nil {
 			continue
 		}
-		if _, err := os.Lstat(r.To); err == nil {
-			slog.Warn("文件名编码修复目标已存在，跳过",
+		to, ok := uniqueTarget(r.To)
+		if !ok {
+			slog.Warn("文件名编码修复无法确定目标名，跳过",
 				"encoding", enc, "fromBase64", encodeForLog(r.From), "to", filepath.Base(r.To))
+			failed++
 			continue
 		}
-		if err := os.Rename(r.From, r.To); err != nil {
+		if err := os.Rename(r.From, to); err != nil {
 			slog.Warn("文件名编码修复失败",
-				"encoding", enc, "fromBase64", encodeForLog(r.From), "to", filepath.Base(r.To), "err", err)
+				"encoding", enc, "fromBase64", encodeForLog(r.From), "to", filepath.Base(to), "err", err)
 			failed++
 			continue
 		}
@@ -411,10 +416,28 @@ func applyRenames(plan []Rename, enc string) (applied, failed int) {
 		slog.Info("文件名编码修复",
 			"encoding", enc,
 			"fromBase64", encodeForLog(r.From),
-			"to", filepath.Base(r.To))
+			"to", filepath.Base(to))
 		applied++
 	}
 	return applied, failed
+}
+
+// uniqueTarget 在目标已存在时按 X (2)、X (3) 递增，与落位规则一致。
+func uniqueTarget(to string) (string, bool) {
+	dir, base := filepath.Split(to)
+	for i := 0; i < 10000; i++ {
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s (%d)", base, i+1)
+		}
+		candidate := filepath.Join(dir, name)
+		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			return candidate, true
+		} else if err != nil {
+			return "", false
+		}
+	}
+	return "", false
 }
 
 func encodeForLog(path string) string {
@@ -430,34 +453,11 @@ func sanitize(s string) string {
 	return s
 }
 
-// Detect 保留给只需要判定的调用方；不带包名主干。
-func Detect(names []string) Result {
-	raws := make([][]byte, len(names))
-	for i, n := range names {
-		raws[i] = []byte(n)
+// DisplayEncoding 返回用于展示解码的编码；UTF-8 或低于疑似阈值时返回空，
+// 表示保留原始字节（只有 ≥0.5 才给出猜测名）。
+func DisplayEncoding(enc string, confidence float64) string {
+	if enc == "" || enc == "utf-8" || confidence < SuspectThreshold {
+		return ""
 	}
-	return Analyze(raws, nil, "")
-}
-
-// DetectDir 采样目录（含一级子目录）的文件名并做编码判定。
-func DetectDir(root string) Result {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return Result{Encoding: "utf-8", Confidence: 1}
-	}
-	var raws [][]byte
-	for _, e := range entries {
-		raws = append(raws, []byte(e.Name()))
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if sub, err := os.ReadDir(filepath.Join(root, e.Name())); err == nil {
-			for _, se := range sub {
-				raws = append(raws, []byte(se.Name()))
-			}
-		}
-	}
-	return Analyze(raws, nil, "")
+	return enc
 }

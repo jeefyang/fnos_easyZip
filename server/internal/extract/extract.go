@@ -67,11 +67,9 @@ type Result struct {
 	Volumes     []string  `json:"volumes,omitempty"`
 	Deleted     []string  `json:"deleted,omitempty"`
 	Warnings    []Warning `json:"warnings,omitempty"`
-	// Encoding 是本次编码判定的结果；AutoFix 表示判定达到自动改名阈值。
-	Encoding           string  `json:"encoding,omitempty"`
-	EncodingConfidence float64 `json:"encodingConfidence,omitempty"`
-	EncodingAutoFix    bool    `json:"encodingAutoFix,omitempty"`
-	EncodingFixed      int     `json:"encodingFixed,omitempty"`
+	// Encoding 是本次判定出的编码；EncodingFixed 是实际改名条数。
+	Encoding      string `json:"encoding,omitempty"`
+	EncodingFixed int    `json:"encodingFixed,omitempty"`
 }
 
 // Request 是一次单包解压请求。零值语义：智能解压开、不删源、目标目录
@@ -175,8 +173,6 @@ func (s *Service) Extract(ctx context.Context, req Request) (Result, error) {
 	// 也是修复后的名字（SPEC §6.7）。改名失败只告警，不阻止后续流程。
 	fix, fixErr := s.fixEncoding(temp, group, req.Encoding)
 	res.Encoding = fix.Encoding
-	res.EncodingConfidence = fix.Confidence
-	res.EncodingAutoFix = fix.NeedsFix
 	res.EncodingFixed = fix.Applied
 	if fixErr != nil || fix.Failed > 0 {
 		res.Warnings = append(res.Warnings, Warning{
@@ -269,11 +265,15 @@ func (s *Service) groupFor(ctx context.Context, req Request) (Group, error) {
 	return g, nil
 }
 
-// fixEncoding 在临时目录内做 R5 编码修复。stem 用包名主干的原始字节，
-// 供平票时的联合投票使用。
+// fixEncoding 在临时目录内做 R5 编码修复。
 func (s *Service) fixEncoding(temp string, group Group, manual string) (codepage.FixReport, error) {
-	stem := []byte(paths.PackageStem(filepath.Base(group.First)))
-	return codepage.FixDir(temp, stem, manual)
+	return FixEncodingDir(temp, group.First, manual)
+}
+
+// FixEncodingDir 在给定临时目录上执行 R5；恢复落位时也会重跑一次，保证
+// 引擎退出后崩溃的窗口内名字仍被修复（幂等：只动非法 UTF-8 的名字）。
+func FixEncodingDir(temp, first, manual string) (codepage.FixReport, error) {
+	return codepage.FixDir(temp, []byte(paths.PackageStem(first)), manual)
 }
 
 // precheck 按 SPEC §6.5 做空间预检，并返回是否应按加密包处理。

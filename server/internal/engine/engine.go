@@ -569,13 +569,9 @@ func decodeNames(entries []Entry, archive string) ListResult {
 	for _, e := range entries {
 		raws = append(raws, e.NameRaw)
 	}
-	stem := []byte(paths.PackageStem(filepath.Base(archive)))
+	stem := []byte(paths.PackageStem(archive))
 	res := guessNames(raws, stem)
-	// 置信度低于 0.5 时视为正常，不做解码展示；0.5 以上给出猜测名。
-	enc := ""
-	if res.Encoding != "" && res.Encoding != "utf-8" && res.Confidence >= codepage.SuspectThreshold {
-		enc = res.Encoding
-	}
+	enc := codepage.DisplayEncoding(res.Encoding, res.Confidence)
 	for i := range entries {
 		entries[i].Name = codepage.DisplayName(entries[i].NameRaw, enc)
 	}

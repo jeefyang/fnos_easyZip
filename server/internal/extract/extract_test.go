@@ -867,7 +867,7 @@ func TestEncodingAutoFixRenamesBeforeLanding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
-	if res.Encoding != "gb18030" || !res.EncodingAutoFix || res.EncodingFixed != 1 {
+	if res.Encoding != "gb18030" || res.EncodingFixed != 1 {
 		t.Fatalf("encoding result = %+v", res)
 	}
 	mustExist(t, filepath.Join(res.Target, "测试文件.txt"))

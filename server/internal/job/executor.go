@@ -634,6 +634,9 @@ func (m *Manager) run(ctx context.Context, id string) {
 	switch {
 	case err == nil:
 		cur.State = StateDone
+		if res.EncodingFixed > 0 {
+			slog.Info("解压完成并修复文件名编码", "job", id, "encoding", res.Encoding, "fixed", res.EncodingFixed)
+		}
 		cur.EndedAt = &now
 		cur.Progress = nil
 		cur.CurrentFile = nil

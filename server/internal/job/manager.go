@@ -482,13 +482,15 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 			if m.st == nil {
 				continue
 			}
-			meta, err := m.st.LoadArchiveMeta(uidKey)
+			enc, ok, err := m.st.Encoding(uidKey, fp)
 			if err != nil {
 				slog.Warn("读取编码记忆失败", "path", candidates[i].path, "err", err)
 				continue
 			}
-			if enc, ok := meta.LookupEncoding(fp); ok {
-				candidates[i].opts.encoding = enc
+			if ok && codepage.Supported(enc) {
+				if canon, cerr := codepage.Canonical(enc); cerr && canon != "auto" {
+					candidates[i].opts.encoding = canon
+				}
 			}
 			continue
 		}
