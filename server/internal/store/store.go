@@ -285,6 +285,29 @@ func (s *Store) UpdateJSON(uid string, file File, dst any, fn func() error) erro
 	})
 }
 
+// UpdateFile 在持有每用户锁时读取一个文件的原始字节，由 fn 返回新内容并原子
+// 写回。它是 vault.json 这类加密文件的读改写入口，不经过 JSON 编解码。
+func (s *Store) UpdateFile(uid string, file File, fn func(old []byte, found bool) ([]byte, error)) error {
+	if !file.Valid() {
+		return fmt.Errorf("%w: %q", ErrInvalidFile, file)
+	}
+	if fn == nil {
+		return errors.New("store: nil update function")
+	}
+	return s.withLock(uid, func(dir string) error {
+		p := filepath.Join(dir, string(file))
+		old, found, err := readFilePath(p)
+		if err != nil {
+			return err
+		}
+		out, err := fn(old, found)
+		if err != nil {
+			return err
+		}
+		return atomicWrite(p, out)
+	})
+}
+
 // CorruptError 表示文件内容无法解码。
 type CorruptError struct {
 	File File

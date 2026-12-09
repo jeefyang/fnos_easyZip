@@ -377,18 +377,27 @@ func TestT3LimitBody(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-	}), 16)
+	}))
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/upload", strings.NewReader(strings.Repeat("x", 32))))
-	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("api status = %d, want 413", rec.Code)
+	cases := []struct {
+		name string
+		path string
+		size int
+		want int
+	}{
+		{"api over 1MB", "/api/upload", maxAPIBody + 1, http.StatusRequestEntityTooLarge},
+		{"api under 1MB", "/api/upload", maxAPIBody - 1, http.StatusOK},
+		{"static ignores API limit", "/static", maxAPIBody + 1, http.StatusOK},
+		{"vault import allows 1MB+", "/api/vault/import", maxAPIBody + 1, http.StatusOK},
+		{"vault import over 12MB", "/api/vault/import", maxVaultImportBody + 1, http.StatusRequestEntityTooLarge},
 	}
-
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/static", strings.NewReader(strings.Repeat("x", 32))))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("static status = %d, want 200", rec.Code)
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(strings.Repeat("x", tc.size)))
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: status = %d, want %d", tc.name, rec.Code, tc.want)
+		}
 	}
 }
 
