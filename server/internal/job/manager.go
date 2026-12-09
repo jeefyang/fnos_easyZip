@@ -16,7 +16,9 @@ import (
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
+	"easyzip/internal/codepage"
 	"easyzip/internal/extract"
+	"easyzip/internal/fingerprint"
 	"easyzip/internal/password"
 	"easyzip/internal/paths"
 	"easyzip/internal/store"
@@ -467,6 +469,37 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 		return out, nil
 	}
 
+	// 按包记忆的编码（SPEC §6.7）：未显式选择时按内容指纹找回上次的手动
+	// 选择；显式选择则写回，供下次入队与列表预览复用。
+	uidKey := strconv.Itoa(uid)
+	for i := range candidates {
+		fp, err := fingerprint.ContentFingerprint(candidates[i].group.First)
+		if err != nil {
+			slog.Warn("计算内容指纹失败，跳过编码记忆", "path", candidates[i].path, "err", err)
+			continue
+		}
+		if candidates[i].opts.encoding == "auto" {
+			if m.st == nil {
+				continue
+			}
+			meta, err := m.st.LoadArchiveMeta(uidKey)
+			if err != nil {
+				slog.Warn("读取编码记忆失败", "path", candidates[i].path, "err", err)
+				continue
+			}
+			if enc, ok := meta.LookupEncoding(fp); ok {
+				candidates[i].opts.encoding = enc
+			}
+			continue
+		}
+		if m.st == nil {
+			continue
+		}
+		if err := m.st.SetEncoding(uidKey, fp, candidates[i].opts.encoding); err != nil {
+			slog.Warn("写入编码记忆失败", "path", candidates[i].path, "err", err)
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ensureLoadedLocked(uid); err != nil {
@@ -582,6 +615,16 @@ func resolveOptions(def Defaults, item *Options) (resolvedOptions, error) {
 	}
 	if r.overwrite != "rename" {
 		return r, apperr.New(apperr.CodeInvalidRequest, "覆盖策略只能是 rename", "目标已存在时自动加序号")
+	}
+	if !codepage.Supported(r.encoding) {
+		return r, apperr.New(apperr.CodeInvalidRequest, "文件名编码取值不合法", "选择自动或受支持的编码")
+	}
+	if canon, ok := codepage.Canonical(r.encoding); ok {
+		if canon == "auto" {
+			r.encoding = "auto"
+		} else {
+			r.encoding = canon
+		}
 	}
 	return r, nil
 }

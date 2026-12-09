@@ -482,6 +482,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 		UID:          j.OwnerUID,
 		DestDir:      j.BaseDir,
 		Password:     j.Password,
+		Encoding:     j.Encoding,
 		DisableSmart: !j.SmartExtract,
 		DeleteSource: j.DeleteSource,
 		OnPhase: func(p extract.Phase) {

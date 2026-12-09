@@ -23,7 +23,7 @@ func (s *sevenZip) List(ctx context.Context, req ListRequest) (ListResult, error
 		return ListResult{}, err
 	}
 	if !needsTarUnwrap(req.Archive) || !singleTarEntry(entries) {
-		return decodeNames(entries), nil
+		return decodeNames(entries, req.Archive), nil
 	}
 	stage, inner, err := s.unwrap(ctx, req.Archive, req.Password, "", nil)
 	if err != nil {
@@ -34,7 +34,7 @@ func (s *sevenZip) List(ctx context.Context, req ListRequest) (ListResult, error
 	if err != nil {
 		return ListResult{}, err
 	}
-	return decodeNames(innerEntries), nil
+	return decodeNames(innerEntries, req.Archive), nil
 }
 
 func (s *sevenZip) Test(ctx context.Context, req TestRequest) error {

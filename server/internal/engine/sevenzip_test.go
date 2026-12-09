@@ -48,8 +48,8 @@ func TestSevenZipPUANameRoundTrip(t *testing.T) {
 	}
 
 	entries := []Entry{{NameRaw: got}}
-	res := decodeNames(entries)
-	if res.NeedsFix != true || res.Encoding != "gbk" {
+	res := decodeNames(entries, "a.7z")
+	if res.NeedsFix != true || res.Encoding != "gb18030" {
 		t.Fatalf("detection: %+v", res)
 	}
 	if res.Entries[0].Name != "啊.txt" {

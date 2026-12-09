@@ -19,6 +19,7 @@ import (
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/codepage"
+	"easyzip/internal/paths"
 )
 
 // Kind 是引擎标识。
@@ -556,38 +557,27 @@ func normalizeFormat(f string) string {
 	return f
 }
 
-// guessNames 用原始字节列表做一次编码判定，并生成可展示的 UTF-8 名字。
-func guessNames(raws [][]byte) ListResult {
-	names := make([]string, len(raws))
-	for i, r := range raws {
-		names[i] = string(r)
-	}
-	det := codepage.Detect(names)
-	res := ListResult{Encoding: det.Codepage, Confidence: det.Confidence, NeedsFix: det.NeedsFix}
-	return res
+// guessNames 用原始字节列表做一次编码判定。stem 是包名主干的原始字节，
+// 只在条目名打分平票时参与联合投票（SPEC §6.7）。
+func guessNames(raws [][]byte, stem []byte) ListResult {
+	det := codepage.Analyze(raws, stem, "")
+	return ListResult{Encoding: det.Encoding, Confidence: det.Confidence, NeedsFix: det.NeedsFix}
 }
 
-func decodeNames(entries []Entry) ListResult {
+func decodeNames(entries []Entry, archive string) ListResult {
 	raws := make([][]byte, 0, len(entries))
 	for _, e := range entries {
 		raws = append(raws, e.NameRaw)
 	}
-	res := guessNames(raws)
+	stem := []byte(paths.PackageStem(filepath.Base(archive)))
+	res := guessNames(raws, stem)
+	// 置信度低于 0.5 时视为正常，不做解码展示；0.5 以上给出猜测名。
+	enc := ""
+	if res.Encoding != "" && res.Encoding != "utf-8" && res.Confidence >= codepage.SuspectThreshold {
+		enc = res.Encoding
+	}
 	for i := range entries {
-		if entries[i].Name != "" {
-			continue
-		}
-		raw := entries[i].NameRaw
-		if len(raw) == 0 {
-			continue
-		}
-		if res.Encoding != "" && res.Encoding != "utf-8" && res.NeedsFix {
-			if s, err := codepage.Decode(string(raw), res.Encoding); err == nil {
-				entries[i].Name = s
-				continue
-			}
-		}
-		entries[i].Name = string(raw)
+		entries[i].Name = codepage.DisplayName(entries[i].NameRaw, enc)
 	}
 	res.Entries = entries
 	return res

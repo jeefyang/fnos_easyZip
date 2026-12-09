@@ -102,6 +102,8 @@ func main() {
 		Platform:            platformClient,
 		Jobs:                jobs,
 		Vault:               vaultSvc,
+		Engine:              eng,
+		Store:               st,
 		StartedAt:           time.Now(),
 	}
 	if *socket == "" && *devUser > 0 {
