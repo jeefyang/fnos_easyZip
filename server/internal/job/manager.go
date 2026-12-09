@@ -282,7 +282,8 @@ func (m *Manager) SetPassword(uid int, ids []string, password string) ([]*Job, e
 		if j.State != StateQueued && j.State != StateWaitingPassword {
 			continue
 		}
-		// 正在试库的任务不从补密码接口改状态；等试库结果落定后再处理。
+		// 正在试库的任务不从补密码接口改状态；等试库结果落定后再处理，
+		// 本轮返回的 jobs 只含实际应用了密码的任务。
 		if _, busy := m.probing[j.ID]; busy {
 			continue
 		}
@@ -713,6 +714,8 @@ func (m *Manager) Cancel(uid int, id string, isAdmin bool) (*Job, error) {
 		j.Progress = nil
 		j.CurrentFile = nil
 		j.Error = nil
+		j.PasswordConflict = false
+		j.ValidatePassword = false
 		m.pruneHistoryLocked(j.OwnerUID)
 		if err := m.persistLocked(j.OwnerUID); err != nil {
 			return nil, err

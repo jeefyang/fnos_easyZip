@@ -102,6 +102,40 @@ func TestProbeSkippedForFormatsWithoutEncryption(t *testing.T) {
 	}
 }
 
+func TestNotEncryptedKeepsExplicitPassword(t *testing.T) {
+	first := "/x/a.7z"
+	seen := make(chan string, 1)
+	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}
+	svc.extract = func(_ context.Context, req extract.Request) (extract.Result, error) {
+		seen <- req.Password
+		return extract.Result{JobID: req.JobID, Target: filepath.Join(req.DestDir, "out"), Files: 1}, nil
+	}
+	m := newTestManager(t, svc, allowChecker{}, 1)
+	m.SetPasswordTrier(&fakeTrier{fn: func(context.Context, password.Request) (password.Result, error) {
+		return password.Result{NotEncrypted: true}, nil
+	}})
+	m.Start(context.Background())
+	defer m.Stop()
+
+	res, err := m.Submit(context.Background(), 1000, SubmitRequest{
+		Kind:     "extract",
+		Items:    []Item{{Path: first}},
+		Defaults: Defaults{Password: passwordHint("pw")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, 1000, res.Jobs[0].ID, StateDone)
+	select {
+	case got := <-seen:
+		if got != "pw" {
+			t.Fatalf("extract password = %q, want pw", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("extraction not started")
+	}
+}
+
 func TestTryVaultHitUsesPasswordForExtraction(t *testing.T) {
 	first := "/x/a.7z"
 	seen := make(chan string, 1)
@@ -259,7 +293,7 @@ func TestProbeDoesNotOccupyExtractionSlot(t *testing.T) {
 	} else if j.State != StateQueued {
 		t.Fatalf("state during probe = %s, want queued", j.State)
 	}
-	// 试库还占着 probeGate，但解压槽应空出来给 B。
+	// 试库不占解压槽，B 应在 A 仍处于试库时开始解压。
 	select {
 	case <-bStarted:
 	case <-time.After(3 * time.Second):

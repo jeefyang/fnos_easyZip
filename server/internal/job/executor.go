@@ -374,7 +374,9 @@ func (m *Manager) probe(ctx context.Context, id string) {
 		case res.NotEncrypted:
 			cur.Prepared = true
 			cur.ValidatePassword = false
-			cur.Password = ""
+			// 保留用户显式密码：加密探测可能漏判（如只有 unrar 的 RAR），
+			// 清空会让手动密码永远到不了解压；有密码时 precheck 会强制走
+			// 7zz，对未加密包也是正确路径。
 			cur.PasswordTried = triedBase + res.Tried
 			cur.State = StateQueued
 		case res.Hit != nil:

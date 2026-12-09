@@ -501,6 +501,7 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | --- | --- | --- | --- |
 | queued | 获得槽位，且无需密码或密码已就绪 | running | 写 startedAt；建本 job 临时目录；解压作业 phase=extracting，压缩作业无 phase |
 | queued | 需要密码且试库全败 | waiting_password | 不占槽；保留 jobId 与 order |
+| queued | 源文件授权或路径检查失败 | failed | 写 endedAt 与 error.code；不碰归档与临时目录 |
 | queued | 取消 | cancelled | 写 endedAt；无临时目录可清 |
 | waiting_password | 补密码校验通过且获得槽位 | running | 清上次临时目录后从 R1 重来（§6.6）；回原 order，不插队；phase=extracting |
 | waiting_password | 取消 | cancelled | 写 endedAt；无临时目录 |
