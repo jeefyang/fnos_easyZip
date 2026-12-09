@@ -22,6 +22,7 @@ import (
 	"easyzip/internal/job"
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
+	"easyzip/internal/store"
 	"easyzip/internal/vault"
 )
 
@@ -69,6 +70,10 @@ type Server struct {
 	// Jobs 是任务队列；未配置时任务端点返回 503。
 	Jobs *job.Manager
 
+	// Engine 供 /api/archives/entries 列条目；Store 供编码记忆读写。
+	Engine ArchiveEngine
+	Store  *store.Store
+
 	// Vault 是每用户密码库；未配置时不注册相关路由。
 	Vault *vault.Service
 
@@ -88,6 +93,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/context", s.handleContext)
 	mux.HandleFunc("GET /api/fs/list", s.handleFSList)
 	mux.HandleFunc("GET /api/fs/scan", s.handleFSScan)
+	mux.HandleFunc("GET /api/archives/entries", s.handleArchiveEntries)
+	mux.HandleFunc("PATCH /api/archives/encoding", s.handleArchiveEncoding)
 	mux.HandleFunc("POST /api/jobs", s.handleJobsCreate)
 	mux.HandleFunc("GET /api/jobs", s.handleJobsList)
 	mux.HandleFunc("POST /api/jobs/password", s.handleJobsPassword)

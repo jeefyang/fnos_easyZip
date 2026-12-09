@@ -25,7 +25,7 @@ func (u *unrarEngine) List(ctx context.Context, req ListRequest) (ListResult, er
 		return ListResult{}, classifyEngine(res, req.Password, req.Archive)
 	}
 	entries := parseUnrarBareList(res.stdout)
-	return decodeNames(entries), nil
+	return decodeNames(entries, req.Archive), nil
 }
 
 func (u *unrarEngine) Test(ctx context.Context, req TestRequest) error {

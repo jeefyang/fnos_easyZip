@@ -19,6 +19,7 @@ import (
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
+	"easyzip/internal/codepage"
 	"easyzip/internal/disk"
 	"easyzip/internal/engine"
 	"easyzip/internal/paths"
@@ -52,6 +53,7 @@ const (
 	WarningSourceDeleteInterrupted = "SOURCE_DELETE_INTERRUPTED"
 	WarningJunkRemoveFailed        = "JUNK_REMOVE_FAILED"
 	WarningTempCleanupFailed       = "TEMP_CLEANUP_FAILED"
+	WarningEncodingFixFailed       = "ENCODING_FIX_FAILED"
 )
 
 // Result 是一次单包解压的结果。
@@ -65,16 +67,21 @@ type Result struct {
 	Volumes     []string  `json:"volumes,omitempty"`
 	Deleted     []string  `json:"deleted,omitempty"`
 	Warnings    []Warning `json:"warnings,omitempty"`
+	// Encoding 是本次判定出的编码；EncodingFixed 是实际改名条数。
+	Encoding      string `json:"encoding,omitempty"`
+	EncodingFixed int    `json:"encodingFixed,omitempty"`
 }
 
 // Request 是一次单包解压请求。零值语义：智能解压开、不删源、目标目录
 // 默认为压缩包所在目录。
 type Request struct {
-	JobID        string
-	UID          int
-	Source       string // 用户选中的文件，可以是卷组中的任意一卷
-	DestDir      string // 目标目录 <base>；空串表示压缩包所在目录
-	Password     string // 本次任务的显式密码；密码库试库由 T9 负责
+	JobID    string
+	UID      int
+	Source   string // 用户选中的文件，可以是卷组中的任意一卷
+	DestDir  string // 目标目录 <base>；空串表示压缩包所在目录
+	Password string // 本次任务的显式密码；密码库试库由 T9 负责
+	// Encoding 是手动指定的文件名编码；空串或 auto 表示自动检测（SPEC §6.7）。
+	Encoding     string
 	DisableSmart bool
 	DeleteSource bool
 	// Group 是入队时的卷组快照。非空时直接使用，保证删源核对的是入队时
@@ -162,6 +169,18 @@ func (s *Service) Extract(ctx context.Context, req Request) (Result, error) {
 	}
 	emitPhase(req.OnPhase, PhaseExtracted)
 
+	// R5：先按磁盘上的原始字节修复名字，再判单根、再落位，保证最终目录名
+	// 也是修复后的名字（SPEC §6.7）。改名失败只告警，不阻止后续流程。
+	fix, fixErr := s.fixEncoding(temp, group, req.Encoding)
+	res.Encoding = fix.Encoding
+	res.EncodingFixed = fix.Applied
+	if fixErr != nil || fix.Failed > 0 {
+		res.Warnings = append(res.Warnings, Warning{
+			Code:    WarningEncodingFixFailed,
+			Message: "部分文件名编码修复失败，已保留原始字节",
+		})
+	}
+
 	info, junkWarnings, err := inspectTemp(temp)
 	if err != nil {
 		return res, err
@@ -244,6 +263,17 @@ func (s *Service) groupFor(ctx context.Context, req Request) (Group, error) {
 		g.PackageName = safeName(paths.PackageStem(filepath.Base(g.First)))
 	}
 	return g, nil
+}
+
+// fixEncoding 在临时目录内做 R5 编码修复。
+func (s *Service) fixEncoding(temp string, group Group, manual string) (codepage.FixReport, error) {
+	return FixEncodingDir(temp, group.First, manual)
+}
+
+// FixEncodingDir 在给定临时目录上执行 R5；恢复落位时也会重跑一次，保证
+// 引擎退出后崩溃的窗口内名字仍被修复（幂等：只动非法 UTF-8 的名字）。
+func FixEncodingDir(temp, first, manual string) (codepage.FixReport, error) {
+	return codepage.FixDir(temp, []byte(paths.PackageStem(first)), manual)
 }
 
 // precheck 按 SPEC §6.5 做空间预检，并返回是否应按加密包处理。

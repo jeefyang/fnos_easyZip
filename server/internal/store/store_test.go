@@ -911,3 +911,23 @@ func TestUpdateFileRawReadModifyWrite(t *testing.T) {
 		t.Fatal("nil update function must fail")
 	}
 }
+
+func TestEncodingLookup(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Encoding("1000", "5:abc"); err != nil || ok {
+		t.Fatalf("empty lookup = %v,%v", ok, err)
+	}
+	if err := s.SetEncoding("1000", "5:abc", "gb18030"); err != nil {
+		t.Fatal(err)
+	}
+	enc, ok, err := s.Encoding("1000", "5:abc")
+	if err != nil || !ok || enc != "gb18030" {
+		t.Fatalf("lookup = %q,%v,%v", enc, ok, err)
+	}
+	if err := s.SetEncoding("2000", "5:abc", ""); err != nil {
+		t.Fatal(err)
+	}
+}

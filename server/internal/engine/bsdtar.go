@@ -24,7 +24,7 @@ func (b *bsdtarEngine) List(ctx context.Context, req ListRequest) (ListResult, e
 	if res.exitCode != 0 {
 		return ListResult{}, classifyEngine(res, req.Password, req.Archive)
 	}
-	return decodeNames(parseBsdtarList(res.stdout)), nil
+	return decodeNames(parseBsdtarList(res.stdout), req.Archive), nil
 }
 
 func (b *bsdtarEngine) Test(ctx context.Context, req TestRequest) error {

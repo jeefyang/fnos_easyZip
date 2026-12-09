@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -232,10 +233,19 @@ func (m *Manager) convergeRunningLocked(j *Job, now time.Time) bool {
 }
 
 // resumeLandingLocked 对 extracted/landing 阶段重做落位，不重新解压。
+// 落位前补跑一次 R5：引擎退出 0 与改名之间崩溃时，临时目录里还可能是
+// 原始字节的名字；该操作只动非法 UTF-8 名，重复执行是幂等的。
 func (m *Manager) resumeLandingLocked(j *Job, now time.Time) bool {
 	if j.BaseDir == "" {
 		m.markInterruptedLocked(j, now)
 		return true
+	}
+	if temp, err := extract.TempDir(j.BaseDir, j.ID); err == nil {
+		if _, statErr := os.Stat(temp); statErr == nil {
+			if _, fixErr := extract.FixEncodingDir(temp, firstVolume(j), j.Encoding); fixErr != nil {
+				slog.Warn("恢复落位前编码修复失败", "job", j.ID, "err", fixErr)
+			}
+		}
 	}
 	// 与正常解压一致：rename 前先把 phase 落成 landing。这样恢复过程中
 	// 再崩溃时，下次启动会走 landing 分支按最终路径判断，而不是把已落位

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -845,4 +846,53 @@ func TestMissingMiddleGapOnCorruptFailure(t *testing.T) {
 	if !strings.Contains(ae.Message, "本地编号缺") || !strings.Contains(ae.Message, "g.7z.002") {
 		t.Fatalf("message should name the gap: %q", ae.Message)
 	}
+}
+
+// "测试文件.txt" 的 GBK 字节（模拟 7-Zip 在 Linux 上按原始字节落盘）。
+var gbkRawName = string([]byte{0xB2, 0xE2, 0xCA, 0xD4, 0xCE, 0xC4, 0xBC, 0xFE, '.', 't', 'x', 't'})
+
+func TestEncodingAutoFixRenamesBeforeLanding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名使用 UTF-16，无法表示非法 UTF-8 原始字节")
+	}
+	svc, fake, root := newTestService(t, true)
+	touchSource(t, root, "pkg.7z")
+	fake.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		writeFiles(t, req.Dest, map[string]string{"d/": "", gbkRawName: "x"})
+		return nil
+	}
+	res, err := svc.Extract(context.Background(), Request{
+		JobID: "job1", UID: 1000, Source: filepath.Join(root, "pkg.7z"),
+	})
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if res.Encoding != "gb18030" || res.EncodingFixed != 1 {
+		t.Fatalf("encoding result = %+v", res)
+	}
+	mustExist(t, filepath.Join(res.Target, "测试文件.txt"))
+	mustNotExist(t, filepath.Join(res.Target, gbkRawName))
+	noExtractTemps(t, root)
+}
+
+func TestEncodingManualUTF8KeepsRawNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名使用 UTF-16，无法表示非法 UTF-8 原始字节")
+	}
+	svc, fake, root := newTestService(t, true)
+	touchSource(t, root, "pkg.7z")
+	fake.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		writeFiles(t, req.Dest, map[string]string{"d/": "", gbkRawName: "x"})
+		return nil
+	}
+	res, err := svc.Extract(context.Background(), Request{
+		JobID: "job1", UID: 1000, Source: filepath.Join(root, "pkg.7z"), Encoding: "utf-8",
+	})
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if res.EncodingFixed != 0 {
+		t.Fatalf("manual utf-8 should not rename: %+v", res)
+	}
+	mustExist(t, filepath.Join(res.Target, gbkRawName))
 }
