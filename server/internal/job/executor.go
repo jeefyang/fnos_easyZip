@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"easyzip/internal/apperr"
+	"easyzip/internal/authz"
 	"easyzip/internal/engine"
 	"easyzip/internal/extract"
 	"easyzip/internal/password"
@@ -40,9 +41,9 @@ func (m *Manager) dispatch() {
 			m.mu.Unlock()
 			return
 		}
-		// 已有任务在试库时，先跑不需要试库的排队任务，解压阶段照常并发。
+		// 没有空槽时不消费轮转名额，否则会打乱用户间轮转。
 		rr := m.rr
-		j := m.pickNextLocked(len(m.probing) > 0)
+		j := m.pickNextLocked()
 		if j == nil {
 			m.mu.Unlock()
 			return
@@ -67,12 +68,13 @@ func (m *Manager) dispatch() {
 	}
 }
 
-func (m *Manager) pickNextLocked(skipProbe bool) *Job {
+func (m *Manager) pickNextLocked() *Job {
 	ready := func(j *Job) bool {
 		if j == nil || j.State != StateQueued || !m.readyLocked(j) {
 			return false
 		}
-		return !(skipProbe && m.needsProbeLocked(j))
+		_, busy := m.probing[j.ID]
+		return !busy
 	}
 	users := make([]int, 0)
 	for uid, ids := range m.userJobs {
@@ -105,42 +107,35 @@ func (m *Manager) pickNextLocked(skipProbe bool) *Job {
 // needsProbeLocked 报告任务是否要先试库解析密码。只有可能带密码的格式
 // 才探测，避免为 tar.gz 这类没有归档级密码的包白列一遍目录。
 func (m *Manager) needsProbeLocked(j *Job) bool {
-	if m.pw == nil || !j.TryVault || j.Prepared {
+	if m.pw == nil || j.Prepared {
 		return false
 	}
-	archive := ""
-	if j.Group != nil {
-		archive = j.Group.First
-	} else if len(j.Source) > 0 {
-		archive = j.Source[0]
+	if !j.TryVault && !j.ValidatePassword {
+		return false
 	}
-	return engine.MayBeEncrypted(archive)
+	return engine.MayBeEncrypted(firstVolume(j))
 }
 
-// startProbeLocked 把任务标记为 running 并登记试库；不占解压槽。
-// 试库阶段不写 phase，崩溃恢复按 running + 空 phase 判 INTERRUPTED。
+func firstVolume(j *Job) string {
+	if j.Group != nil {
+		return j.Group.First
+	}
+	if len(j.Source) > 0 {
+		return j.Source[0]
+	}
+	return ""
+}
+
+// startProbeLocked 登记试库。任务保持 queued：试库不占解压槽，SPEC §8.3
+// 的 queued → waiting_password / running 都由试库结果和槽位决定。
+// probing 标记阻止 dispatcher 重复派发同一任务。
 func (m *Manager) startProbeLocked(j *Job) context.Context {
 	now := m.now().UTC()
-	j.State = StateRunning
-	if j.StartedAt == nil {
-		j.StartedAt = &now
-	}
-	j.Phase = nil
-	j.Progress = nil
-	j.CurrentFile = nil
-	j.Error = nil
-	j.PasswordTried = 0
 	j.LastProgressAt = now
 	j.TempSize = 0
 	j.TempSampledAt = now
 	ctx, cancel := context.WithCancel(m.ctx)
-	if m.workCountLocked() == 0 {
-		m.idleCh = make(chan struct{})
-	}
 	m.probing[j.ID] = cancel
-	if err := m.persistLocked(j.OwnerUID); err != nil {
-		slog.Warn("任务试库时写分片失败", "job", j.ID, "err", err)
-	}
 	return ctx
 }
 
@@ -160,6 +155,8 @@ func (m *Manager) startRunLocked(j *Job) context.Context {
 	j.Dest = nil
 	j.Deleted = nil
 	j.Warnings = []Warning{}
+	j.ValidatePassword = false
+	j.PasswordConflict = false
 	j.LastProgressAt = now
 	j.TempSize = 0
 	j.TempSampledAt = now
@@ -167,7 +164,7 @@ func (m *Manager) startRunLocked(j *Job) context.Context {
 	j.LandingIno = 0
 	j.LandingHasID = false
 	ctx, cancel := context.WithCancel(m.ctx)
-	if m.workCountLocked() == 0 {
+	if len(m.running) == 0 {
 		m.idleCh = make(chan struct{})
 	}
 	m.running[j.ID] = cancel
@@ -226,7 +223,13 @@ func (m *Manager) checkStalled() {
 		}
 		applyTempSample(j, sizes[s.id], now)
 	}
-	for id, cancel := range m.running {
+	m.stallLocked(now, m.running, "任务长时间无进展，终止")
+	m.stallLocked(now, m.probing, "任务试库长时间无进展，终止")
+}
+
+// stallLocked 对一组工作中的任务套用同一个 30 分钟无进展判定。
+func (m *Manager) stallLocked(now time.Time, work map[string]context.CancelFunc, message string) {
+	for id, cancel := range work {
 		j := m.jobs[id]
 		if j == nil || j.LastProgressAt.IsZero() || m.stalled[id] {
 			continue
@@ -235,26 +238,15 @@ func (m *Manager) checkStalled() {
 			continue
 		}
 		m.stalled[id] = true
-		slog.Warn("任务长时间无进展，终止", "job", id, "stalledFor", now.Sub(j.LastProgressAt))
-		cancel()
-	}
-	for id, cancel := range m.probing {
-		j := m.jobs[id]
-		if j == nil || j.LastProgressAt.IsZero() || m.stalled[id] {
-			continue
-		}
-		if now.Sub(j.LastProgressAt) < m.stallTimeout {
-			continue
-		}
-		m.stalled[id] = true
-		slog.Warn("任务试库长时间无进展，终止", "job", id, "stalledFor", now.Sub(j.LastProgressAt))
+		slog.Warn(message, "job", id, "stalledFor", now.Sub(j.LastProgressAt))
 		cancel()
 	}
 }
 
 // probe 在解压槽之外解析密码：先试显式密码，再按试库顺序验证候选。
-// probeGate 保证同一时刻只有一个任务真正试库；命中或确认未加密后任务
-// 回到队列，等 dispatch 分到解压槽再开始解压。全败转 waiting_password。
+// 候选验证由 password.Service 全局串行；加密探测可以并发。命中或确认
+// 未加密后任务仍保持 queued，等 dispatch 分到解压槽再开始解压。
+// 全败转 waiting_password；补密码时即使关掉自动试库也先验证显式密码。
 func (m *Manager) probe(ctx context.Context, id string) {
 	defer m.wg.Done()
 
@@ -267,37 +259,69 @@ func (m *Manager) probe(ctx context.Context, id string) {
 	}
 	owner := j.OwnerUID
 	explicit := j.Password
-	archive := ""
-	if j.Group != nil {
-		archive = j.Group.First
-	} else if len(j.Source) > 0 {
-		archive = j.Source[0]
+	tryVault := j.TryVault
+	// passwordTried 在本作业内累加（SPEC §8.3）；本次进度从既有值继续。
+	triedBase := j.PasswordTried
+	var sources []string
+	if j.Group != nil && len(j.Group.Members) > 0 {
+		sources = append(sources, j.Group.Members...)
+	} else {
+		sources = append(sources, j.Source...)
 	}
 	pw := m.pw
+	access := m.access
 	m.mu.Unlock()
 
-	var res password.Result
-	var err error
-	select {
-	case m.probeGate <- struct{}{}:
-		res, err = pw.Try(ctx, password.Request{
-			UID:      strconv.Itoa(owner),
-			Archive:  archive,
-			Explicit: explicit,
-			Auto:     true,
-			Progress: func(tried, total int, c password.Candidate) {
-				m.mu.Lock()
-				if cur := m.jobs[id]; cur != nil {
-					cur.PasswordTried = tried
-					cur.LastProgressAt = m.now()
-				}
-				m.mu.Unlock()
-			},
-		})
-		<-m.probeGate
-	case <-ctx.Done():
-		err = ctx.Err()
+	if len(sources) == 0 || sources[0] == "" {
+		m.failProbe(id, apperr.New(apperr.CodeInternal, "任务缺少源文件信息", "重新提交任务"))
+		return
 	}
+	// 与解压一样，碰归档前先过 paths.Guard 与平台读权限判定。卷组成员
+	// 一并授权，因为列表/测试可能跨卷读取。Submit 已授权过入口，但重启
+	// 恢复或热更后的任务不能依赖旧授权，绝不 fail-open。
+	if access == nil {
+		m.failProbe(id, apperr.New(apperr.CodeInternal, "授权服务未配置", "反馈诊断信息"))
+		return
+	}
+	results, err := access.CheckPaths(ctx, owner, authz.OpRead, sources...)
+	if err != nil || len(results) != len(sources) {
+		if ctx.Err() != nil {
+			m.finishProbeOnly(id)
+			return
+		}
+		if err != nil {
+			m.failProbe(id, err)
+		} else {
+			m.failProbe(id, apperr.New(apperr.CodeInternal, "源文件授权结果异常", "反馈诊断信息"))
+		}
+		return
+	}
+	for i := range results {
+		if results[i].Err != nil {
+			m.failProbe(id, results[i].Err)
+			return
+		}
+	}
+	if results[0].Path == "" {
+		m.failProbe(id, apperr.New(apperr.CodeInternal, "源文件授权结果异常", "反馈诊断信息"))
+		return
+	}
+	archive := results[0].Path
+
+	res, err := pw.Try(ctx, password.Request{
+		UID:      strconv.Itoa(owner),
+		Archive:  archive,
+		Explicit: explicit,
+		Auto:     tryVault,
+		Progress: func(tried, total int, c password.Candidate) {
+			m.mu.Lock()
+			if cur := m.jobs[id]; cur != nil {
+				cur.PasswordTried = triedBase + tried
+				cur.LastProgressAt = m.now()
+			}
+			m.mu.Unlock()
+		},
+	})
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -321,6 +345,8 @@ func (m *Manager) probe(ctx context.Context, id string) {
 		cur.EndedAt = &now
 		cur.Progress = nil
 		cur.CurrentFile = nil
+		cur.ValidatePassword = false
+		cur.PasswordConflict = false
 		cur.Error = &Error{
 			Code:    string(apperr.CodeStalled),
 			Message: "任务长时间无进展，已终止",
@@ -338,24 +364,29 @@ func (m *Manager) probe(ctx context.Context, id string) {
 		return
 	}
 	if err != nil {
-		// 试库无法判断（损坏、缺卷、权限等）：交给解压阶段按统一顺序归因。
+		// 试库无法判断（损坏、缺卷、权限等）：保留显式密码，交给解压阶段
+		// 按统一顺序归因，避免把带密码的 data error 误归成 CORRUPT。
 		cur.Prepared = true
-		cur.Password = ""
+		cur.ValidatePassword = false
 		cur.State = StateQueued
 	} else {
 		switch {
 		case res.NotEncrypted:
 			cur.Prepared = true
+			cur.ValidatePassword = false
 			cur.Password = ""
+			cur.PasswordTried = triedBase + res.Tried
 			cur.State = StateQueued
 		case res.Hit != nil:
 			cur.Prepared = true
+			cur.ValidatePassword = false
 			cur.Password = res.Hit.Password
-			cur.PasswordTried = res.Tried
+			cur.PasswordTried = triedBase + res.Tried
 			cur.State = StateQueued
 		case res.AllFailed:
+			cur.ValidatePassword = false
 			cur.State = StateWaitingPassword
-			cur.PasswordTried = res.Tried
+			cur.PasswordTried = triedBase + res.Tried
 			cur.Phase = nil
 			cur.Progress = nil
 			cur.CurrentFile = nil
@@ -367,12 +398,48 @@ func (m *Manager) probe(ctx context.Context, id string) {
 		cur.Progress = nil
 		cur.CurrentFile = nil
 		cur.Error = nil
+		cur.PasswordConflict = false
 		cur.RetryAt = time.Time{}
 	}
 	if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
 		slog.Warn("任务试库结束时写分片失败", "job", id, "err", persistErr)
 	}
 	m.wakeLocked()
+}
+
+// failProbe 在试库前置检查失败时按失败收敛任务；不碰归档与临时目录。
+func (m *Manager) failProbe(id string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.finishProbingLocked(id)
+	cur := m.jobs[id]
+	if cur == nil || m.stopping {
+		return
+	}
+	if cur.State == StateCancelled || cur.State == StateCancelling {
+		return
+	}
+	now := m.now().UTC()
+	cur.State = StateFailed
+	cur.EndedAt = &now
+	cur.Progress = nil
+	cur.CurrentFile = nil
+	cur.ValidatePassword = false
+	cur.PasswordConflict = false
+	cur.Error = jobError(err)
+	removeJobTemp(cur)
+	m.pruneHistoryLocked(cur.OwnerUID)
+	if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
+		slog.Warn("任务试库前置检查失败时写分片失败", "job", id, "err", persistErr)
+	}
+	m.wakeLocked()
+}
+
+// finishProbeOnly 只释放试库登记，不改任务状态（取消与停止已自行落盘）。
+func (m *Manager) finishProbeOnly(id string) {
+	m.mu.Lock()
+	m.finishProbingLocked(id)
+	m.mu.Unlock()
 }
 
 func applyTempSample(j *Job, size int64, now time.Time) bool {
@@ -385,28 +452,17 @@ func applyTempSample(j *Job, size int64, now time.Time) bool {
 	return grew
 }
 
-// finishRunningLocked 释放运行槽；最后一个工作量（解压或试库）释放时
-// 关闭 idleCh，供热更等待「只等 running」。
+// finishRunningLocked 释放运行槽；最后一个解压槽释放时关闭 idleCh，
+// 供热更等待「只等 running」。试库保持 queued，不在等待范围内。
 func (m *Manager) finishRunningLocked(id string) {
 	delete(m.running, id)
-	m.maybeIdleLocked()
+	if len(m.running) == 0 {
+		close(m.idleCh)
+	}
 }
 
 func (m *Manager) finishProbingLocked(id string) {
 	delete(m.probing, id)
-	m.maybeIdleLocked()
-}
-
-// workCountLocked 是占用心跳的工作量：解压槽 + 试库。试库不占解压槽，
-// 但热更时应等它结束，避免 exec 打断引擎子进程。
-func (m *Manager) workCountLocked() int {
-	return len(m.running) + len(m.probing)
-}
-
-func (m *Manager) maybeIdleLocked() {
-	if m.workCountLocked() == 0 {
-		close(m.idleCh)
-	}
 }
 
 func (m *Manager) run(ctx context.Context, id string) {
@@ -591,7 +647,11 @@ func (m *Manager) run(ctx context.Context, id string) {
 	case isPassword(err):
 		// 密码类失败转 waiting_password，保留 jobId 与队列位置。
 		// 已试库的任务不重复计数；未试库时只计显式密码这一条。
+		// 试库命中的密码在整套解压时仍报密码错，可能是密码与数据错误
+		// 叠加（SPEC §6.4），用 PasswordConflict 让 UI 显示双命中文案。
 		cur.State = StateWaitingPassword
+		cur.PasswordConflict = cur.Prepared && cur.Password != ""
+		cur.ValidatePassword = false
 		if !cur.Prepared && cur.Password != "" {
 			cur.PasswordTried++
 		}
@@ -611,6 +671,8 @@ func (m *Manager) run(ctx context.Context, id string) {
 			cur.Deleted = nil
 			cur.Warnings = []Warning{}
 			cur.Prepared = false
+			cur.ValidatePassword = false
+			cur.PasswordConflict = false
 			cur.LandingDev = 0
 			cur.LandingIno = 0
 			cur.LandingHasID = false

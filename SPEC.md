@@ -592,6 +592,7 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | warnings | array | `[{code, message}]`；done 可带（如 `SOURCE_DELETE_INTERRUPTED`） |
 | volumes | object\|null | `{isVolume, first, total, missing[]}`；解压用，missing 是缺的卷号 |
 | passwordTried | int | 本作业已试过的密码条数；不返回明文 |
+| passwordConflict | bool | 仅 waiting_password：试库命中的密码在整套解压时仍报密码错，UI 显示「密码或数据错误」（§6.4） |
 | deleted | string[] | 仅详情返回；已删源文件绝对路径清单（§6.9） |
 | createdAt / startedAt / endedAt | ISO 8601 | startedAt 为首次离开 queued 的时间；endedAt 为进入终态的时间 |
 

@@ -398,7 +398,7 @@ func unsupported(archive string) error {
 // 格式没有归档级密码；试库前对它们多列一次目录只会白读一遍数据。
 func MayBeEncrypted(name string) bool {
 	switch archiveFormat(name) {
-	case "7z", "zip", "rar", "001", "z01", "r00":
+	case "7z", "zip", "rar", "001":
 		return true
 	}
 	return false

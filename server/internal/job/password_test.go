@@ -40,6 +40,33 @@ func (f *fakeTrier) callCount() int {
 
 func passwordHint(p string) *string { return &p }
 
+func TestProbeDeniedReadFailsWithoutProbing(t *testing.T) {
+	first := "/x/a.7z"
+	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}
+	m := newTestManager(t, svc, allowChecker{}, 1)
+	var probes int32
+	m.SetPasswordTrier(&fakeTrier{fn: func(context.Context, password.Request) (password.Result, error) {
+		atomic.AddInt32(&probes, 1)
+		return password.Result{AllFailed: true}, nil
+	}})
+	res, err := m.Submit(context.Background(), 1000, SubmitRequest{Kind: "extract", Items: []Item{{Path: first}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Submit 期间的授权已通过；模拟恢复/热更后旧授权失效，试库前必须重新判定。
+	m.access = denyReadChecker{deny: first}
+	m.Start(context.Background())
+	defer m.Stop()
+
+	j := waitState(t, m, 1000, res.Jobs[0].ID, StateFailed)
+	if j.Error == nil || j.Error.Code != string(apperr.CodeACLDenied) {
+		t.Fatalf("error = %+v, want ACL_DENIED", j.Error)
+	}
+	if got := atomic.LoadInt32(&probes); got != 0 {
+		t.Fatalf("probe calls = %d, want 0", got)
+	}
+}
+
 func TestProbeSkippedForFormatsWithoutEncryption(t *testing.T) {
 	first := "/x/a.tar.gz"
 	seen := make(chan string, 1)
@@ -140,6 +167,9 @@ func TestTryVaultAllFailedWaitsPassword(t *testing.T) {
 	if j.PasswordTried != 3 {
 		t.Fatalf("passwordTried = %d, want 3", j.PasswordTried)
 	}
+	if j.PasswordConflict {
+		t.Fatal("all candidates failed is not a password/data conflict")
+	}
 	if got := atomic.LoadInt32(&extracts); got != 0 {
 		t.Fatalf("extract calls = %d, want 0", got)
 	}
@@ -223,6 +253,12 @@ func TestProbeDoesNotOccupyExtractionSlot(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("probe not started")
 	}
+	// 试库不占槽，任务在试库期间仍应是 queued（SPEC §8.3）。
+	if j, err := m.Get(1000, ra.Jobs[0].ID, false); err != nil {
+		t.Fatal(err)
+	} else if j.State != StateQueued {
+		t.Fatalf("state during probe = %s, want queued", j.State)
+	}
 	// 试库还占着 probeGate，但解压槽应空出来给 B。
 	select {
 	case <-bStarted:
@@ -285,6 +321,59 @@ func TestSetPasswordResumesWaitingJob(t *testing.T) {
 		t.Fatalf("temp dir still exists: %v", err)
 	}
 	waitState(t, m, 1000, waiting.ID, StateDone)
+}
+
+func TestSetPasswordValidatesBeforeUsingSlot(t *testing.T) {
+	first := "/x/a.7z"
+	var extracts int32
+	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}
+	svc.extract = func(_ context.Context, req extract.Request) (extract.Result, error) {
+		if atomic.AddInt32(&extracts, 1) == 1 {
+			return extract.Result{}, apperr.New(apperr.CodePasswordRequired, "需要密码", "输入密码")
+		}
+		return extract.Result{JobID: req.JobID, Target: filepath.Join(req.DestDir, "out"), Files: 1}, nil
+	}
+	m := newTestManager(t, svc, allowChecker{}, 1)
+	m.Start(context.Background())
+	defer m.Stop()
+
+	res, err := m.Submit(context.Background(), 1000, SubmitRequest{
+		Kind:     "extract",
+		Items:    []Item{{Path: first}},
+		Defaults: Defaults{TryVault: boolPtr(false)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := res.Jobs[0].ID
+	waitState(t, m, 1000, id, StateWaitingPassword)
+
+	probed := make(chan password.Request, 1)
+	m.SetPasswordTrier(&fakeTrier{fn: func(_ context.Context, req password.Request) (password.Result, error) {
+		probed <- req
+		return password.Result{AllFailed: true, Tried: 1}, nil
+	}})
+	if _, err := m.SetPassword(1000, []string{id}, "bad"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-probed:
+		if req.Auto {
+			t.Fatal("补密码且关闭自动试库时不应扫描密码库")
+		}
+		if req.Explicit != "bad" {
+			t.Fatalf("explicit = %q, want bad", req.Explicit)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("password was not validated")
+	}
+	j := waitState(t, m, 1000, id, StateWaitingPassword)
+	if j.PasswordTried != 1 {
+		t.Fatalf("passwordTried = %d, want 1", j.PasswordTried)
+	}
+	if got := atomic.LoadInt32(&extracts); got != 1 {
+		t.Fatalf("extract calls = %d, want only the first failed attempt", got)
+	}
 }
 
 func TestSetPasswordRejectsOtherUser(t *testing.T) {
@@ -402,6 +491,9 @@ func TestVerifiedPasswordFailureDoesNotDoubleCount(t *testing.T) {
 	j := waitState(t, m, 1000, res.Jobs[0].ID, StateWaitingPassword)
 	if j.PasswordTried != 2 {
 		t.Fatalf("passwordTried = %d, want 2", j.PasswordTried)
+	}
+	if !j.PasswordConflict {
+		t.Fatal("verified password plus extraction password error should mark passwordConflict")
 	}
 }
 

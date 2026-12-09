@@ -97,9 +97,6 @@ type Manager struct {
 	retrying map[string]bool
 	stalled  map[string]bool
 
-	// probeGate 保证同一时刻只有一个试库真正执行；试库不占解压槽。
-	probeGate chan struct{}
-
 	ctx      context.Context
 	stop     context.CancelFunc
 	wg       sync.WaitGroup
@@ -139,7 +136,6 @@ func NewManager(st *store.Store, access PathChecker, svc Extractor, concurrency 
 		probing:      make(map[string]context.CancelFunc),
 		retrying:     make(map[string]bool),
 		stalled:      make(map[string]bool),
-		probeGate:    make(chan struct{}, 1),
 		wake:         make(chan struct{}, 1),
 		idleCh:       closedChan(),
 		now:          time.Now,
@@ -194,13 +190,14 @@ func (m *Manager) SetPasswordTrier(pw PasswordTrier) {
 	m.mu.Unlock()
 }
 
-// WaitRunning 阻塞到当前没有解压或试库任务，或 ctx 结束。
+// WaitRunning 阻塞到当前没有 running 任务，或 ctx 结束。
 // 等待期间暂停派发新任务，避免热更 exec 前又有 queued 任务被启动；
-// queued/waiting_password 不阻塞换进程（SPEC §8.2）。
+// 只等 running，queued/waiting_password 不阻塞换进程（SPEC §8.2）。
+// 试库期间任务保持 queued，不在等待范围内；新进程会重新试库。
 // 热更流程应在同一时刻只调用一次。
 func (m *Manager) WaitRunning(ctx context.Context) error {
 	m.mu.Lock()
-	if m.workCountLocked() == 0 {
+	if len(m.running) == 0 {
 		m.mu.Unlock()
 		return nil
 	}
@@ -285,9 +282,14 @@ func (m *Manager) SetPassword(uid int, ids []string, password string) ([]*Job, e
 		if j.State != StateQueued && j.State != StateWaitingPassword {
 			continue
 		}
+		// 正在试库的任务不从补密码接口改状态；等试库结果落定后再处理。
+		if _, busy := m.probing[j.ID]; busy {
+			continue
+		}
 		j.Password = password
 		j.Prepared = false
-		j.PasswordTried = 0
+		j.ValidatePassword = true
+		j.PasswordConflict = false
 		j.Error = nil
 		j.Phase = nil
 		j.Progress = nil
@@ -702,10 +704,15 @@ func (m *Manager) Cancel(uid int, id string, isAdmin bool) (*Job, error) {
 	switch j.State {
 	case StateQueued, StateWaitingPassword:
 		now := m.now().UTC()
+		// 试库中取消：立即 cancelled，并让试库 goroutine 尽快退出（SPEC §8.1）。
+		if cancel, ok := m.probing[id]; ok {
+			cancel()
+		}
 		j.State = StateCancelled
 		j.EndedAt = &now
 		j.Progress = nil
 		j.CurrentFile = nil
+		j.Error = nil
 		m.pruneHistoryLocked(j.OwnerUID)
 		if err := m.persistLocked(j.OwnerUID); err != nil {
 			return nil, err
@@ -713,23 +720,6 @@ func (m *Manager) Cancel(uid int, id string, isAdmin bool) (*Job, error) {
 		m.wakeLocked()
 		return cloneJob(j), nil
 	case StateRunning:
-		if cancel, ok := m.probing[id]; ok {
-			// 试库中取消：立即 cancelled，不等进程退出（SPEC §8.1）。
-			now := m.now().UTC()
-			j.State = StateCancelled
-			j.EndedAt = &now
-			j.Progress = nil
-			j.CurrentFile = nil
-			j.Error = nil
-			removeJobTemp(j)
-			cancel()
-			m.pruneHistoryLocked(j.OwnerUID)
-			if err := m.persistLocked(j.OwnerUID); err != nil {
-				return nil, err
-			}
-			m.wakeLocked()
-			return cloneJob(j), nil
-		}
 		if j.Phase != nil && *j.Phase != string(extract.PhaseExtracting) {
 			return nil, apperr.New(apperr.CodeJobStateConflict, "作业已进入落位阶段，无法取消", "等待作业完成")
 		}
@@ -847,6 +837,8 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 	j.EndedAt = nil
 	j.PasswordTried = 0
 	j.Prepared = false
+	j.ValidatePassword = false
+	j.PasswordConflict = false
 	j.RetryAt = time.Time{}
 	j.LandingDev = 0
 	j.LandingIno = 0

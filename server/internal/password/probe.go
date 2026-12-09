@@ -152,6 +152,8 @@ func (s *Service) isEncrypted(ctx context.Context, archive string) (bool, error)
 			return true, nil
 		}
 	}
+	// RAR 的加密标记依赖 7zz；生产包固定随附 7zz（SPEC §14.3）。
+	// 只配置 unrar 时列表不暴露加密标记，无法安全判定，按未加密继续。
 	return false, nil
 }
 

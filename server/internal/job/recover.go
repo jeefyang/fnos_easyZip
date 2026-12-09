@@ -179,6 +179,9 @@ func (m *Manager) recoverUserLocked(uid int, allowed map[string]bool, denied map
 			if j.PasswordTried != 0 || j.Phase != nil || j.Progress != nil || j.CurrentFile != nil || j.Password != "" {
 				j.Password = ""
 				j.PasswordTried = 0
+				j.Prepared = false
+				j.ValidatePassword = false
+				j.PasswordConflict = false
 				j.Phase = nil
 				j.Progress = nil
 				j.CurrentFile = nil

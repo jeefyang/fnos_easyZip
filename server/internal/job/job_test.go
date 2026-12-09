@@ -227,6 +227,21 @@ type denyReadChecker struct {
 	deny string
 }
 
+func (d denyReadChecker) CheckPaths(ctx context.Context, uid int, op authz.Operation, paths ...string) ([]authz.PathResult, error) {
+	out, err := d.allowChecker.CheckPaths(ctx, uid, op, paths...)
+	if err != nil {
+		return out, err
+	}
+	if op == authz.OpRead {
+		for i := range out {
+			if out[i].Path == d.deny {
+				out[i].Err = apperr.New(apperr.CodeACLDenied, "没有权限", "重新授权")
+			}
+		}
+	}
+	return out, nil
+}
+
 func (d denyReadChecker) CheckAccess(ctx context.Context, uid int, readPaths, writePaths []string) ([]authz.PathResult, []authz.PathResult, error) {
 	read, write, err := d.allowChecker.CheckAccess(ctx, uid, readPaths, writePaths)
 	if err != nil {

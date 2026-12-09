@@ -118,8 +118,13 @@ type Job struct {
 	Password     string         `json:"-"`
 	// Prepared 表示本次尝试的密码已由试库解析完成（命中或确认未加密）。
 	// 只在内存里有效；重启或用户补密码后重新解析。
-	Prepared bool      `json:"-"`
-	RetryAt  time.Time `json:"-"`
+	Prepared bool `json:"-"`
+	// ValidatePassword 表示用户补的密码要先验证再占解压槽（SPEC §8.3）。
+	ValidatePassword bool `json:"-"`
+	// PasswordConflict 表示试库命中的密码在整套解压时仍报密码错，可能同时
+	// 是数据损坏；仅 waiting_password 有意义（SPEC §6.4）。
+	PasswordConflict bool      `json:"passwordConflict,omitempty"`
+	RetryAt          time.Time `json:"-"`
 	// LastProgressAt 是运行中最近一次阶段、进度、落点或删源进展的时间，
 	// 只用于 30 分钟停滞看门狗；不落盘（SPEC §8.1）。
 	LastProgressAt time.Time `json:"-"`

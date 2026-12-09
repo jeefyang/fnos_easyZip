@@ -253,7 +253,7 @@ func (s *Server) saveJobPassword(uid int, name, password string, jobs []*job.Job
 	return nil, &jobsPasswordSaveError{
 		Code:    code,
 		Message: message,
-		Hint:    "密码已用于任务；可稍后在密码库中手动添加",
+		Hint:    "可稍后在密码库中手动添加",
 	}
 }
 
