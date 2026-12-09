@@ -21,10 +21,14 @@ import (
 	"time"
 
 	"easyzip/internal/authz"
+	"easyzip/internal/engine"
+	"easyzip/internal/extract"
 	"easyzip/internal/httpapi"
 	"easyzip/internal/identity"
+	"easyzip/internal/job"
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
+	"easyzip/internal/store"
 )
 
 var version = "0.1.0-dev"
@@ -74,6 +78,13 @@ func main() {
 	platformClient := platform.NewClient(apiSocket, os.Getenv("TRIM_API_TOKEN"), "easyzip")
 	users := authz.NewUserDirs(data)
 	access := authz.New(guard, platformClient)
+	st, err := store.New(data)
+	if err != nil {
+		slog.Error("open store", "err", err)
+		os.Exit(1)
+	}
+	eng := engine.NewManager(engine.Discover(firstNonEmpty(os.Getenv("TRIM_APPDEST"), ".")), 0)
+	jobs := job.NewManager(st, access, extract.New(eng, access), 2)
 
 	srv := &httpapi.Server{
 		Version:             version,
@@ -84,6 +95,7 @@ func main() {
 		Access:              access,
 		Guard:               guard,
 		Platform:            platformClient,
+		Jobs:                jobs,
 		StartedAt:           time.Now(),
 	}
 	if *socket == "" && *devUser > 0 {
@@ -105,6 +117,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	jobs.Start(ctx)
 
 	go func() {
 		slog.Info("ready", "version", version, "www", www, "roots", guard.Roots(),
@@ -118,6 +131,7 @@ func main() {
 
 	<-ctx.Done()
 	slog.Info("shutting down")
+	jobs.Stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)

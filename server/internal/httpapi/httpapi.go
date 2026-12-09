@@ -19,6 +19,7 @@ import (
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
 	"easyzip/internal/identity"
+	"easyzip/internal/job"
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
 )
@@ -63,6 +64,9 @@ type Server struct {
 	// Platform 用于 /api/context 读取当前用户的授权目录。
 	Platform *platform.Client
 
+	// Jobs 是任务队列；未配置时任务端点返回 503。
+	Jobs *job.Manager
+
 	GatewayPrefix string
 	StartedAt     time.Time
 }
@@ -78,6 +82,16 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("GET /api/context", s.handleContext)
 	mux.HandleFunc("GET /api/fs/list", s.handleFSList)
+	mux.HandleFunc("GET /api/fs/scan", s.handleFSScan)
+	mux.HandleFunc("POST /api/jobs", s.handleJobsCreate)
+	mux.HandleFunc("GET /api/jobs", s.handleJobsList)
+	mux.HandleFunc("POST /api/jobs/reorder", s.handleJobsReorder)
+	mux.HandleFunc("POST /api/jobs/clear-finished", s.handleJobsClearFinished)
+	mux.HandleFunc("GET /api/jobs/{id}", s.handleJobGet)
+	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleJobCancel)
+	mux.HandleFunc("POST /api/jobs/{id}/retry", s.handleJobRetry)
+	mux.HandleFunc("PUT /api/admin/concurrency", s.handleAdminConcurrency)
+	mux.HandleFunc("GET /api/admin/concurrency", s.handleConcurrencyGet)
 	mux.HandleFunc("GET /api/diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("/api", s.handleAPINotFound)
 	mux.HandleFunc("/api/", s.handleAPINotFound)

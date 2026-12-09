@@ -13,6 +13,25 @@ func touch(t *testing.T, dir, name string) {
 	}
 }
 
+func TestVolumeNumber(t *testing.T) {
+	cases := map[string]string{
+		"a.7z.001":     "001",
+		"a.7z.010":     "010",
+		"a.z01":        "01",
+		"a.r00":        "00",
+		"a.part01.rar": "01",
+		"a.part1.rar":  "1",
+		"a.zip.001":    "001",
+		"notes.txt":    "notes.txt",
+		"dir/a.7z.002": "002",
+	}
+	for in, want := range cases {
+		if got := VolumeNumber(in); got != want {
+			t.Fatalf("VolumeNumber(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestAnalyzeVolumesGap(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, dir, "movie.7z.001")

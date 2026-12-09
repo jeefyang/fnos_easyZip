@@ -1,0 +1,62 @@
+package job
+
+import "easyzip/internal/extract"
+
+const jobsFileVersion = 1
+
+// jobsFile 是 users/<uid>/jobs.json 的文档。
+type jobsFile struct {
+	Version int         `json:"version"`
+	Jobs    []jobRecord `json:"jobs"`
+}
+
+// jobRecord 在 Job 的接口字段之外带上执行期快照。Group 是入队时的卷组与
+// dev/ino/size/mtime 快照，重启后删源仍按入队时身份核对。
+type jobRecord struct {
+	Job
+	Group        *extract.Group `json:"group,omitempty"`
+	BaseDir      string         `json:"baseDir,omitempty"`
+	DestMode     string         `json:"destMode,omitempty"`
+	DestDir      string         `json:"destDir,omitempty"`
+	Encoding     string         `json:"encoding,omitempty"`
+	SmartExtract bool           `json:"smartExtract"`
+	DeleteSource bool           `json:"deleteSource"`
+	TryVault     bool           `json:"tryVault"`
+}
+
+func toRecord(j *Job) jobRecord {
+	cp := cloneJob(j)
+	// 进度与当前文件不落盘（SPEC §8.1）。
+	cp.Progress = nil
+	cp.CurrentFile = nil
+	return jobRecord{
+		Job:          *cp,
+		Group:        j.Group,
+		BaseDir:      j.BaseDir,
+		DestMode:     j.DestMode,
+		DestDir:      j.DestDir,
+		Encoding:     j.Encoding,
+		SmartExtract: j.SmartExtract,
+		DeleteSource: j.DeleteSource,
+		TryVault:     j.TryVault,
+	}
+}
+
+func fromRecord(rec jobRecord) *Job {
+	j := rec.Job
+	j.Group = rec.Group
+	j.BaseDir = rec.BaseDir
+	j.DestMode = rec.DestMode
+	j.DestDir = rec.DestDir
+	j.Encoding = rec.Encoding
+	j.SmartExtract = rec.SmartExtract
+	j.DeleteSource = rec.DeleteSource
+	j.TryVault = rec.TryVault
+	j.Password = ""
+	j.Progress = nil
+	j.CurrentFile = nil
+	if j.Warnings == nil {
+		j.Warnings = []Warning{}
+	}
+	return &j
+}

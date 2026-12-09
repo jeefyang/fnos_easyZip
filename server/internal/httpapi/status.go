@@ -22,7 +22,8 @@ func StatusForCode(code apperr.Code) int {
 		return http.StatusUnsupportedMediaType
 	case apperr.CodeDiskFull:
 		return http.StatusInsufficientStorage
-	case apperr.CodeJobCancelled, apperr.CodePathIsVolumeTail:
+	case apperr.CodeJobCancelled, apperr.CodePathIsVolumeTail,
+		apperr.CodeJobStateConflict, apperr.CodeOrderFixed, apperr.CodeDuplicateJob:
 		return http.StatusConflict
 	case apperr.CodeExpansionLimit:
 		return http.StatusRequestEntityTooLarge

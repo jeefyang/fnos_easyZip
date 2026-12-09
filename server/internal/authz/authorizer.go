@@ -99,6 +99,105 @@ func (a *Authorizer) Check(ctx context.Context, uid int, op Operation, rawPaths 
 	return realPaths, nil
 }
 
+// PathResult 是批量判定中单个路径的结果。Err 非空表示该路径未通过。
+type PathResult struct {
+	Path string
+	Err  error
+}
+
+type pathSpec struct {
+	raw string
+	op  Operation
+}
+
+// CheckPaths 在一次 checkUserACL 调用中判定一批同操作路径，并保留逐路径结果。
+// 顶层 error 只表示平台调用本身失败；单路径的解析或权限失败放在结果里。
+func (a *Authorizer) CheckPaths(ctx context.Context, uid int, op Operation, rawPaths ...string) ([]PathResult, error) {
+	specs := make([]pathSpec, len(rawPaths))
+	for i, p := range rawPaths {
+		specs[i] = pathSpec{raw: p, op: op}
+	}
+	return a.checkSpecs(ctx, uid, specs)
+}
+
+// CheckAccess 在一次 checkUserACL 调用中同时判定读路径与写路径。
+func (a *Authorizer) CheckAccess(ctx context.Context, uid int, readPaths, writePaths []string) ([]PathResult, []PathResult, error) {
+	specs := make([]pathSpec, 0, len(readPaths)+len(writePaths))
+	for _, p := range readPaths {
+		specs = append(specs, pathSpec{raw: p, op: OpRead})
+	}
+	writeStart := len(specs)
+	for _, p := range writePaths {
+		specs = append(specs, pathSpec{raw: p, op: OpWrite})
+	}
+	results, err := a.checkSpecs(ctx, uid, specs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return results[:writeStart], results[writeStart:], nil
+}
+
+func (a *Authorizer) checkSpecs(ctx context.Context, uid int, specs []pathSpec) ([]PathResult, error) {
+	if uid <= 0 {
+		return nil, apperr.New(apperr.CodeAuthRequired, "缺少身份信息", "请从飞牛桌面打开本应用")
+	}
+	if a == nil || a.guard == nil {
+		return nil, apperr.Wrap(errors.New("authorizer is not configured"), "authz")
+	}
+	results := make([]PathResult, len(specs))
+	realPaths := make([]string, 0, len(specs))
+	indices := make(map[string][]int, len(specs))
+	for i, spec := range specs {
+		real, err := a.resolve(spec.raw)
+		if err != nil {
+			results[i] = PathResult{Path: spec.raw, Err: err}
+			continue
+		}
+		results[i] = PathResult{Path: real}
+		if _, ok := indices[real]; !ok {
+			realPaths = append(realPaths, real)
+		}
+		indices[real] = append(indices[real], i)
+	}
+	if len(realPaths) == 0 {
+		return results, nil
+	}
+	if a.checker == nil {
+		err := apperr.New(apperr.CodeACLDenied, "无法确认文件权限", "请从飞牛桌面重新打开本应用")
+		for _, real := range realPaths {
+			for _, i := range indices[real] {
+				results[i].Err = err
+			}
+		}
+		return results, nil
+	}
+	acls, err := a.checker.CheckUserACL(ctx, uid, realPaths)
+	if err != nil {
+		ae := apperr.New(apperr.CodeACLDenied, "无法确认文件权限", "请稍后重试或查看诊断信息")
+		ae.Detail = err.Error()
+		return nil, ae
+	}
+	byPath := make(map[string]platform.ACL, len(acls))
+	for _, acl := range acls {
+		byPath[filepath.Clean(acl.Path)] = acl
+	}
+	for _, real := range realPaths {
+		acl, ok := byPath[filepath.Clean(real)]
+		for _, i := range indices[real] {
+			var pathErr error
+			if !ok {
+				pathErr = apperr.New(apperr.CodeACLDenied, "无法确认该路径的权限", "请确认文件仍然存在")
+			} else if !allowed(acl, specs[i].op) {
+				pathErr = apperr.New(apperr.CodeACLDenied, "没有权限执行此操作", opHint(specs[i].op))
+			}
+			if pathErr != nil {
+				results[i].Err = pathErr
+			}
+		}
+	}
+	return results, nil
+}
+
 // resolve 做 §11.2 第 3 步：绝对、无 NUL、无 ..、realpath 在授权根内。
 func (a *Authorizer) resolve(raw string) (string, error) {
 	if raw == "" || len(raw) > 4096 || strings.ContainsRune(raw, 0) || !filepath.IsAbs(raw) {
