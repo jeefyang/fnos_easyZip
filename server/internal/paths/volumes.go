@@ -67,6 +67,18 @@ var (
 	rarTailRe    = regexp.MustCompile(`(?i)^(.+)\.r(\d{2})$`)
 )
 
+// VolumeNumber 返回分卷文件名中的编号（.001/.z01/.r00/.part01）；
+// 识别不了时返回文件名本身。
+func VolumeNumber(name string) string {
+	base := filepath.Base(name)
+	for _, re := range []*regexp.Regexp{partVolRe, zVolRe, rarTailRe, numericVolRe} {
+		if m := re.FindStringSubmatch(base); m != nil {
+			return m[2]
+		}
+	}
+	return base
+}
+
 // AnalyzeVolumes 分析一个文件是否属于分卷包，并检查同目录下是否有缺口。
 //
 // 支持：name.001/.002、name.z01/.z02、name.part1.rar/.part2.rar、name.rar + name.r00

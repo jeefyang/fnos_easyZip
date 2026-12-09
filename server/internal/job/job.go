@@ -1,0 +1,269 @@
+// Package job 实现 SPEC §8 的任务模型与队列执行器。
+//
+// 本包只负责任务生命周期：R0 归组、排序、并发、状态迁移、取消与重试；
+// 单包解压本身交给 internal/extract。任务按用户分片写入 users/<uid>/jobs.json。
+package job
+
+import (
+	"crypto/rand"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"easyzip/internal/extract"
+	"easyzip/internal/paths"
+)
+
+// State 是任务七态之一（SPEC §8.1）。
+type State string
+
+const (
+	StateQueued          State = "queued"
+	StateRunning         State = "running"
+	StateWaitingPassword State = "waiting_password"
+	StateCancelling      State = "cancelling"
+	StateDone            State = "done"
+	StateFailed          State = "failed"
+	StateCancelled       State = "cancelled"
+)
+
+// Terminal 报告状态是否终态。
+func (s State) Terminal() bool {
+	return s == StateDone || s == StateFailed || s == StateCancelled
+}
+
+// Active 报告状态是否占用队列位置。
+func (s State) Active() bool {
+	return s == StateQueued || s == StateRunning ||
+		s == StateWaitingPassword || s == StateCancelling
+}
+
+// Reorderable 报告状态是否允许拖拽重排。
+func (s State) Reorderable() bool {
+	return s == StateQueued || s == StateWaitingPassword
+}
+
+// Kind 是任务类型。
+type Kind string
+
+const (
+	KindExtract Kind = "extract"
+)
+
+// Error 是 failed 任务的错误对象。
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+// Warning 是 done 任务的非致命问题。
+type Warning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
+}
+
+// Progress 是运行中任务的进度快照；不落盘。
+type Progress struct {
+	Percent    float64 `json:"percent"`
+	BytesDone  int64   `json:"bytesDone"`
+	BytesTotal int64   `json:"bytesTotal"`
+	SpeedBps   float64 `json:"speedBps"`
+	ETASec     int64   `json:"etaSec"`
+}
+
+// Volumes 是解压任务的卷组摘要。
+type Volumes struct {
+	IsVolume bool     `json:"isVolume"`
+	First    string   `json:"first,omitempty"`
+	Total    int      `json:"total"`
+	Missing  []string `json:"missing,omitempty"`
+}
+
+// Job 是对外契约里的任务对象（SPEC §9.2.1）。
+//
+// Group、BaseDir、Password 等执行期字段不序列化到接口；Password 也不落盘，
+// 进程重启后需要用户重新提供（T9 的恢复流程会转 waiting_password）。
+type Job struct {
+	ID            string     `json:"id"`
+	OwnerUID      int        `json:"ownerUid"`
+	Kind          Kind       `json:"kind"`
+	State         State      `json:"state"`
+	Phase         *string    `json:"phase"`
+	Name          string     `json:"name"`
+	Source        []string   `json:"source"`
+	Dest          *string    `json:"dest"`
+	Order         int        `json:"order"`
+	Progress      *Progress  `json:"progress"`
+	CurrentFile   *string    `json:"currentFile"`
+	Attempts      int        `json:"attempts"`
+	Error         *Error     `json:"error"`
+	Warnings      []Warning  `json:"warnings"`
+	Volumes       *Volumes   `json:"volumes"`
+	PasswordTried int        `json:"passwordTried"`
+	Deleted       []string   `json:"deleted,omitempty"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	StartedAt     *time.Time `json:"startedAt"`
+	EndedAt       *time.Time `json:"endedAt"`
+
+	Group        *extract.Group `json:"-"`
+	BaseDir      string         `json:"-"`
+	DestMode     string         `json:"-"`
+	DestDir      string         `json:"-"`
+	Encoding     string         `json:"-"`
+	SmartExtract bool           `json:"-"`
+	DeleteSource bool           `json:"-"`
+	TryVault     bool           `json:"-"`
+	Password     string         `json:"-"`
+	RetryAt      time.Time      `json:"-"`
+}
+
+// Rejected 是批量入队时被拒的一项。
+type Rejected struct {
+	Path    string `json:"path"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// SubmitResult 是批量入队结果。
+type SubmitResult struct {
+	Jobs     []*Job     `json:"jobs"`
+	Rejected []Rejected `json:"rejected"`
+}
+
+// ListResult 是任务列表的一页。
+type ListResult struct {
+	Jobs       []*Job `json:"jobs"`
+	NextCursor string `json:"nextCursor,omitempty"`
+}
+
+var crockfordAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// NewID 生成 SPEC §9.2.1 要求的 j_ + 26 位 Crockford Base32 ULID。
+func NewID(now time.Time) string {
+	var b [16]byte
+	ms := uint64(now.UnixMilli())
+	b[0] = byte(ms >> 40)
+	b[1] = byte(ms >> 32)
+	b[2] = byte(ms >> 24)
+	b[3] = byte(ms >> 16)
+	b[4] = byte(ms >> 8)
+	b[5] = byte(ms)
+	if _, err := rand.Read(b[6:]); err != nil {
+		for i := 6; i < 16; i++ {
+			b[i] = byte(now.UnixNano() >> (8 * uint(i-6)))
+		}
+	}
+	var bits [130]byte
+	for i := 0; i < 128; i++ {
+		bits[2+i] = (b[i/8] >> (7 - uint(i%8))) & 1
+	}
+	out := make([]byte, 26)
+	for i := 0; i < 26; i++ {
+		var v byte
+		for j := 0; j < 5; j++ {
+			v = v<<1 | bits[i*5+j]
+		}
+		out[i] = crockfordAlphabet[v]
+	}
+	return "j_" + string(out)
+}
+
+// ValidID 报告 id 是否符合 j_ + 26 位 Crockford Base32。
+func ValidID(id string) bool {
+	if len(id) != 28 || id[0] != 'j' || id[1] != '_' {
+		return false
+	}
+	for i := 2; i < len(id); i++ {
+		if !isCrockford(id[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isCrockford(c byte) bool {
+	for i := 0; i < len(crockfordAlphabet); i++ {
+		if crockfordAlphabet[i] == c {
+			return true
+		}
+	}
+	return false
+}
+
+func volumesOf(g extract.Group) *Volumes {
+	v := &Volumes{
+		IsVolume: g.IsVolume,
+		First:    filepath.Base(g.First),
+		Total:    g.Total,
+	}
+	for _, missing := range g.Missing {
+		v.Missing = append(v.Missing, volumeNumber(missing))
+	}
+	return v
+}
+
+func volumeNumber(name string) string { return paths.VolumeNumber(name) }
+
+func cloneJob(j *Job) *Job {
+	if j == nil {
+		return nil
+	}
+	cp := *j
+	cp.Source = append([]string(nil), j.Source...)
+	cp.Warnings = append([]Warning(nil), j.Warnings...)
+	cp.Deleted = append([]string(nil), j.Deleted...)
+	if j.Phase != nil {
+		v := *j.Phase
+		cp.Phase = &v
+	}
+	if j.Dest != nil {
+		v := *j.Dest
+		cp.Dest = &v
+	}
+	if j.Progress != nil {
+		v := *j.Progress
+		cp.Progress = &v
+	}
+	if j.CurrentFile != nil {
+		v := *j.CurrentFile
+		cp.CurrentFile = &v
+	}
+	if j.Error != nil {
+		v := *j.Error
+		cp.Error = &v
+	}
+	if j.Volumes != nil {
+		v := *j.Volumes
+		v.Missing = append([]string(nil), j.Volumes.Missing...)
+		cp.Volumes = &v
+	}
+	if j.StartedAt != nil {
+		v := *j.StartedAt
+		cp.StartedAt = &v
+	}
+	if j.EndedAt != nil {
+		v := *j.EndedAt
+		cp.EndedAt = &v
+	}
+	if j.Group != nil {
+		g := *j.Group
+		g.Members = append([]string(nil), j.Group.Members...)
+		g.Missing = append([]string(nil), j.Group.Missing...)
+		g.Snapshots = append([]extract.Snapshot(nil), j.Group.Snapshots...)
+		cp.Group = &g
+	}
+	return &cp
+}
+
+func phaseString(p extract.Phase) *string {
+	s := string(p)
+	return &s
+}
+
+func timePtr(t time.Time) *time.Time { return &t }
+
+func errorFrom(err error) *Error {
+	return &Error{Code: "INTERNAL", Message: fmt.Sprint(err)}
+}

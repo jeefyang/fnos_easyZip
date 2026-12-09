@@ -18,7 +18,7 @@ cd server
 ../.tools/go/bin/go.exe vet ./...
 ```
 
-- Windows 上 `go test ./...` 会在 `internal/platform` 失败：该包测试依赖 unix socket，Windows 不支持。其余包应全绿；完整套件请在 WSL/Linux 上跑，或在 Windows 上跳过该包。
+- Windows 上 `go test ./...` 会在根包 `easyzip`（`server/main_test.go`）与 `internal/platform` 失败：这些测试依赖 unix socket，Windows 不支持。其余包应全绿；完整套件请在 WSL/Linux 上跑，或在 Windows 上跳过这两个包。
 - 引擎集成测试默认跳过；提供二进制路径后才真正执行：
 
 ```bash
@@ -73,9 +73,9 @@ cd server
 - 子进程清洗环境、独立进程组，取消时先 SIGTERM 再 SIGKILL。
 - 错误按固定顺序归因（取消 → 超时 → 磁盘满 → 密码 → 缺卷 → 权限 → 不支持 → 损坏）；识别不了的失败按 `ENGINE_FAILED` 返回，不猜测。
 
-引擎按原始字节返回文件名；编码探测与改名不在引擎层。`internal/codepage` 负责七档解码与打分，`internal/apperr` 定义全局错误码（必须与 `SPEC.md` §13 同步，新增码要改文档）。`internal/extract` 在引擎之上执行单包 R1/R3/R4/R6/R7：卷组解析（`paths.ResolveVolumeGroup`）、空间预检、`.easyzip-tmp-<jobid>`、智能落位与删源；它不持有队列、不写任务元数据、不暴露 HTTP，阶段通过 `OnPhase` 交给任务层落盘。
+引擎按原始字节返回文件名；编码探测与改名不在引擎层。`internal/codepage` 负责七档解码与打分，`internal/apperr` 定义全局错误码（必须与 `SPEC.md` §13 同步，新增码要改文档）。`internal/extract` 在引擎之上执行单包 R1/R3/R4/R6/R7：卷组解析（`paths.ResolveVolumeGroup`）、空间预检、`.easyzip-tmp-<jobid>`、智能落位与删源；它不持有队列、不写任务元数据、不暴露 HTTP，阶段通过 `OnPhase` 交给任务层落盘。`internal/job` 在 extract 之上维护 `users/<uid>/jobs.json`、全局并发池、按用户轮转的队列与七态状态机，并实现 `/api/jobs` 的提交、列表、取消、重试、重排与清历史。
 
-**尚未实现、但在规格与 ADR 中已定型的部分**：任务队列与按阶段落盘恢复（ADR-0006）、R0 的队列去重与展示、密码库与试库、R2/R5、压缩、前端各页面。当前 `internal/httpapi` 只有骨架端点（healthz、info、context、fs/list、diagnostics）。实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
+**尚未实现、但在规格与 ADR 中已定型的部分**：T9 的崩溃恢复、停滞看门狗与历史淘汰（ADR-0006）、密码库与试库（T5 分支待合并）、R5 编码修复（T7）、压缩（T10）、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、diagnostics 与 `/api/jobs` 系列端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
 
 ## 领域文档与协作流程
 

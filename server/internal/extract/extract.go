@@ -281,6 +281,11 @@ func (s *Service) freeBytes(path string) (uint64, error) {
 	return disk.FreeBytes(path)
 }
 
+// ResolveBase 校验并解析目标目录，供任务层入队时预检。
+func (s *Service) ResolveBase(ctx context.Context, uid int, dest, first string) (string, error) {
+	return s.resolveBase(ctx, uid, dest, Group{First: first})
+}
+
 func (s *Service) resolveBase(ctx context.Context, uid int, dest string, group Group) (string, error) {
 	base := strings.TrimSpace(dest)
 	if base == "" {

@@ -64,6 +64,64 @@ func TestCheckOperations(t *testing.T) {
 	}
 }
 
+func TestCheckPathsKeepsPerPathResults(t *testing.T) {
+	root, file := setupRoot(t)
+	other := filepath.Join(root, "b.txt")
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "missing.txt")
+	checker := &fakeChecker{acls: []platform.ACL{
+		{Path: file, Readable: true},
+		{Path: other, Readable: false},
+	}}
+	a := New(paths.NewGuard([]string{root}), checker)
+	results, err := a.CheckPaths(t.Context(), 1000, OpRead, file, other, missing, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 4 {
+		t.Fatalf("results = %d, want 4", len(results))
+	}
+	if results[0].Err != nil || results[0].Path != file {
+		t.Fatalf("results[0] = %+v", results[0])
+	}
+	if codeOf(results[1].Err) != apperr.CodeACLDenied {
+		t.Fatalf("results[1] = %+v", results[1])
+	}
+	if codeOf(results[2].Err) != apperr.CodePathNotFound {
+		t.Fatalf("results[2] = %+v", results[2])
+	}
+	if results[3].Err != nil {
+		t.Fatalf("duplicate should pass: %+v", results[3])
+	}
+	if len(checker.got) != 2 {
+		t.Fatalf("platform paths = %#v, want 2 unique", checker.got)
+	}
+}
+
+func TestCheckAccessMixedOps(t *testing.T) {
+	root, file := setupRoot(t)
+	checker := &fakeChecker{acls: []platform.ACL{
+		{Path: file, Readable: true, Writable: false},
+		{Path: root, Readable: true, Writable: true},
+	}}
+	a := New(paths.NewGuard([]string{root}), checker)
+	read, write, err := a.CheckAccess(t.Context(), 1000, []string{file}, []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != 1 || read[0].Err != nil {
+		t.Fatalf("read = %+v", read)
+	}
+	if len(write) != 1 || write[0].Err != nil {
+		t.Fatalf("write = %+v", write)
+	}
+	if len(checker.got) != 2 {
+		t.Fatalf("platform paths = %#v, want 2", checker.got)
+	}
+}
+
 func TestCheckDeduplicates(t *testing.T) {
 	root, file := setupRoot(t)
 	a := New(paths.NewGuard([]string{root}), &fakeChecker{acls: []platform.ACL{{Path: file, Readable: true}}})

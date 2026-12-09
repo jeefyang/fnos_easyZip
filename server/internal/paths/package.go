@@ -15,6 +15,22 @@ var archiveSuffixes = []string{
 	".cab", ".iso", ".arj", ".lzh", ".lha", ".cpio", ".rpm", ".deb", ".xar", ".wim",
 }
 
+// IsArchiveName 判断文件名是否是受支持的压缩包或分卷成员。
+// 只按扩展名与分卷命名族判断，不读文件内容。
+func IsArchiveName(name string) bool {
+	lower := strings.ToLower(filepath.Base(name))
+	if numericVolRe.MatchString(lower) || zVolRe.MatchString(lower) ||
+		partVolRe.MatchString(lower) || rarTailRe.MatchString(lower) {
+		return true
+	}
+	for _, suffix := range archiveSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 // PackageStem 按 SPEC §6.2 的包名主干规则剥名：先剥分卷标记，再反复剥
 // 压缩后缀，直到不再变化。a.7z.001、a.part01.rar、a.tar.gz 都得到 a。
 func PackageStem(name string) string {

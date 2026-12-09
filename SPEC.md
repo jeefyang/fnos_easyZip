@@ -856,6 +856,9 @@ chips：全部、进行中、已完成、失败；任务卡含进度、速度、
 | UNSUPPORTED_FORMAT | 415 | 引擎矩阵无可用引擎 | 「不支持这种格式」 | （z100-src §1.4）（#7） |
 | DISK_FULL | 507 | 预检不足或 ENOSPC | 「磁盘空间不足」 | （z100-src §1.4）（#10 Q5） |
 | JOB_CANCELLED | 409 | 作业已取消 | 「任务已取消」 | （z100-src §1.4）（#10 Q4） |
+| JOB_STATE_CONFLICT | 409 | 当前状态不允许取消或重试（如已进入落位、终态重试） | 「当前状态不能执行该操作」 | （T8） |
+| ORDER_FIXED | 409 | 重排包含 running、终态或他人作业 | 「只能调整排队中的任务」 | （#10 Q3） |
+| DUPLICATE_JOB | —（rejected[]） | 同组已在 queued/running/waiting_password | 「已在队列」 | （#2⑥）（T8） |
 | DEST_NOT_EMPTY | 422 | 目标已存在且策略禁止 | 本应用改用自动加序号，理论上不触发 | （z100-src §1.4）（#4④） |
 | EXPANSION_LIMIT | 413 | 首版不设解压总量上限，本码保留、不触发 | 空间风险由磁盘预检提示承担 | （z100-src §1.4）（§15 C8） |
 | AUTH_REQUIRED | 401 | 无身份头 | 「请从飞牛桌面打开本应用」 | （z100-src §1.4）（auth §2.4） |
