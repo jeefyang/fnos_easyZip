@@ -25,6 +25,16 @@ type jobRecord struct {
 	LandingDev   uint64         `json:"landingDev,omitempty"`
 	LandingIno   uint64         `json:"landingIno,omitempty"`
 	LandingHasID bool           `json:"landingHasID,omitempty"`
+
+	CompressFormat string `json:"compressFormat,omitempty"`
+	CompressLevel  int    `json:"compressLevel,omitempty"`
+	SplitSize      string `json:"splitSize,omitempty"`
+	CompressMethod string `json:"compressMethod,omitempty"`
+	CompressSolid  *bool  `json:"compressSolid,omitempty"`
+	CompressDict   string `json:"compressDict,omitempty"`
+	TestAfter      bool   `json:"testAfter,omitempty"`
+	PasswordSet    bool   `json:"passwordSet,omitempty"`
+	PartPath       string `json:"partPath,omitempty"`
 }
 
 func toRecord(j *Job) jobRecord {
@@ -45,6 +55,16 @@ func toRecord(j *Job) jobRecord {
 		LandingDev:   j.LandingDev,
 		LandingIno:   j.LandingIno,
 		LandingHasID: j.LandingHasID,
+
+		CompressFormat: j.CompressFormat,
+		CompressLevel:  j.CompressLevel,
+		SplitSize:      j.SplitSize,
+		CompressMethod: j.CompressMethod,
+		CompressSolid:  j.CompressSolid,
+		CompressDict:   j.CompressDict,
+		TestAfter:      j.TestAfter,
+		PasswordSet:    j.PasswordSet,
+		PartPath:       j.PartPath,
 	}
 }
 
@@ -61,6 +81,15 @@ func fromRecord(rec jobRecord) *Job {
 	j.LandingDev = rec.LandingDev
 	j.LandingIno = rec.LandingIno
 	j.LandingHasID = rec.LandingHasID
+	j.CompressFormat = rec.CompressFormat
+	j.CompressLevel = rec.CompressLevel
+	j.SplitSize = rec.SplitSize
+	j.CompressMethod = rec.CompressMethod
+	j.CompressSolid = rec.CompressSolid
+	j.CompressDict = rec.CompressDict
+	j.TestAfter = rec.TestAfter
+	j.PasswordSet = rec.PasswordSet
+	j.PartPath = rec.PartPath
 	j.Password = ""
 	j.Progress = nil
 	j.CurrentFile = nil

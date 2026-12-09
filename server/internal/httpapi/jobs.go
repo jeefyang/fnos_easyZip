@@ -41,6 +41,10 @@ func (s *Server) handleJobsCreate(w http.ResponseWriter, r *http.Request) {
 		FailApp(w, err)
 		return
 	}
+	if len(res.Jobs) > 0 && res.Jobs[0].Kind == job.KindCompress {
+		WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: map[string]any{"job": res.Jobs[0]}})
+		return
+	}
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: res})
 }
 

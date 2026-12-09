@@ -10,7 +10,7 @@ import (
 // StatusForCode 把 SPEC §13.2 的错误码映射为 HTTP 状态。
 func StatusForCode(code apperr.Code) int {
 	switch code {
-	case apperr.CodeInvalidRequest:
+	case apperr.CodeInvalidRequest, apperr.CodeSplitUnsupported:
 		return http.StatusBadRequest
 	case apperr.CodeAuthRequired, apperr.CodePasswordRequired, apperr.CodePasswordWrong:
 		return http.StatusUnauthorized

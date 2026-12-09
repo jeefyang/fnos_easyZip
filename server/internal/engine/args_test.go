@@ -112,28 +112,69 @@ func TestUnrarDestHasTrailingSeparator(t *testing.T) {
 }
 
 func TestCompressArgs(t *testing.T) {
+	off := false
 	args, err := sevenZipCompressArgs(CompressRequest{
-		Sources:  []string{"a.txt"},
-		Dest:     "/data/a.7z",
-		Format:   "7z",
-		Password: "pw",
-		Level:    9,
+		Sources:    []string{"a.txt"},
+		Dest:       "/data/a.7z",
+		Format:     "7z",
+		Password:   "pw",
+		Level:      9,
+		SplitSize:  "100m",
+		Method:     "deflate",
+		Solid:      &off,
+		Dictionary: "64m",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"a", "-t7z", "-mx=9", "-mhe=on", "-p"} {
+	for _, want := range []string{"a", "-t7z", "-mx=9", "-p", "-v100m", "-m0=lzma2", "-ms=off", "-md=64m"} {
 		if !containsArg(args, want) {
 			t.Fatalf("missing %q in %v", want, args)
 		}
 	}
 	for _, a := range args {
+		if a == "-mhe=on" {
+			t.Fatalf("文件名加密首版不提供: %v", args)
+		}
 		if strings.Contains(a, "pw") && a != "/data/a.7z" {
 			t.Fatalf("password leaked: %q", a)
 		}
 	}
+
+	zipArgs, err := sevenZipCompressArgs(CompressRequest{
+		Sources: []string{"a.txt"}, Dest: "/data/a.zip", Format: "zip", Password: "pw", SplitSize: "1g",
+		Method: "lzma2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"-mem=AES256", "-v1g", "-p", "-mm=Deflate"} {
+		if !containsArg(zipArgs, want) {
+			t.Fatalf("zip missing %q in %v", want, zipArgs)
+		}
+	}
+	if containsArg(zipArgs, "-v1g") == false {
+		t.Fatal("zip should keep split")
+	}
+
+	gzArgs, err := sevenZipCompressArgs(CompressRequest{
+		Sources: []string{"a.txt"}, Dest: "/data/a.gz", Format: "gz", SplitSize: "1g",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsArg(gzArgs, "-v1g") {
+		t.Fatalf("非 7z/zip 不应传 -v: %v", gzArgs)
+	}
+
 	if _, err := sevenZipCompressArgs(CompressRequest{Format: "rar"}); err == nil {
 		t.Fatal("rar write must be unsupported")
+	}
+	if _, err := sevenZipCompressArgs(CompressRequest{Format: "7z", Method: "bzip2"}); err == nil {
+		t.Fatal("unknown method must be rejected")
+	}
+	if _, err := sevenZipCompressArgs(CompressRequest{Format: "zip", Method: "bzip2"}); err == nil {
+		t.Fatal("unknown zip method must be rejected")
 	}
 }
 

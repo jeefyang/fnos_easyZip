@@ -11,6 +11,7 @@ import (
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
+	"easyzip/internal/compress"
 	"easyzip/internal/engine"
 	"easyzip/internal/extract"
 	"easyzip/internal/password"
@@ -152,7 +153,10 @@ func (m *Manager) startRunLocked(j *Job) context.Context {
 	j.Progress = nil
 	j.CurrentFile = nil
 	// 每次开始执行都是全新尝试：清掉上一次尝试的落点、已删清单与告警。
-	j.Dest = nil
+	// 压缩作业的目标路径在入队时已确定，保留给运行详情展示。
+	if j.Kind != KindCompress {
+		j.Dest = nil
+	}
 	j.Deleted = nil
 	j.Warnings = []Warning{}
 	j.ValidatePassword = false
@@ -179,13 +183,14 @@ func (m *Manager) readyLocked(j *Job) bool {
 }
 
 // checkStalled 终止 30 分钟没有任何阶段、进度、落点或删源进展的任务。
-// 引擎没有进度回调时（如 bsdtar），用临时目录字节数增长作为进展信号。
+// 引擎没有进度回调时（如 bsdtar），用临时目录或压缩半成品的字节数增长作为进展信号。
 // 目录遍历在锁外进行，避免大包采样阻塞任务表读写。
 // 用户取消优先：已进入 cancelling 的任务不因看门狗改写错误码。
 func (m *Manager) checkStalled() {
 	type pending struct {
 		id   string
 		base string
+		part string
 	}
 	m.mu.Lock()
 	if m.stopping || m.stallTimeout <= 0 {
@@ -200,14 +205,24 @@ func (m *Manager) checkStalled() {
 			continue
 		}
 		if now.Sub(j.LastProgressAt) >= m.tempSample && now.Sub(j.TempSampledAt) >= m.tempSample {
-			samples = append(samples, pending{id: id, base: j.BaseDir})
+			if j.Kind == KindCompress {
+				if j.PartPath != "" {
+					samples = append(samples, pending{id: id, part: j.PartPath})
+				}
+			} else {
+				samples = append(samples, pending{id: id, base: j.BaseDir})
+			}
 		}
 	}
 	m.mu.Unlock()
 
 	sizes := make(map[string]int64, len(samples))
 	for _, s := range samples {
-		sizes[s.id] = extract.TempSize(s.base, s.id)
+		if s.part != "" {
+			sizes[s.id] = compress.PartSize(s.part)
+		} else {
+			sizes[s.id] = extract.TempSize(s.base, s.id)
+		}
 	}
 
 	m.mu.Lock()
@@ -467,6 +482,23 @@ func (m *Manager) finishProbingLocked(id string) {
 	delete(m.probing, id)
 }
 
+// progressCallback 返回解压与压缩共用的进度写入器。
+func (m *Manager) progressCallback(id string) func(engine.Progress) {
+	return func(p engine.Progress) {
+		m.mu.Lock()
+		if cur := m.jobs[id]; cur != nil {
+			cur.LastProgressAt = m.now()
+			// Percent < 0 表示引擎只有文字、没有百分比；不伪造进度。
+			if p.Percent < 0 {
+				cur.Progress = nil
+			} else {
+				cur.Progress = &Progress{Percent: p.Percent}
+			}
+		}
+		m.mu.Unlock()
+	}
+}
+
 func (m *Manager) run(ctx context.Context, id string) {
 	defer m.wg.Done()
 
@@ -475,6 +507,11 @@ func (m *Manager) run(ctx context.Context, id string) {
 	if j == nil {
 		m.finishRunningLocked(id)
 		m.mu.Unlock()
+		return
+	}
+	if j.Kind == KindCompress {
+		m.mu.Unlock()
+		m.runCompress(ctx, id)
 		return
 	}
 	req := extract.Request{
@@ -522,19 +559,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 			}
 			m.mu.Unlock()
 		},
-		OnProgress: func(p engine.Progress) {
-			m.mu.Lock()
-			if cur := m.jobs[id]; cur != nil {
-				cur.LastProgressAt = m.now()
-				// Percent < 0 表示引擎只有文字、没有百分比；不伪造进度。
-				if p.Percent < 0 {
-					cur.Progress = nil
-				} else {
-					cur.Progress = &Progress{Percent: p.Percent}
-				}
-			}
-			m.mu.Unlock()
-		},
+		OnProgress: m.progressCallback(id),
 	}
 	if j.Group != nil {
 		req.Source = j.Group.First

@@ -44,9 +44,9 @@ func (s *sevenZip) Test(ctx context.Context, req TestRequest) error {
 			return err
 		}
 		defer os.RemoveAll(stage)
-		return s.testOnce(ctx, inner, req.Password, req.Entries)
+		return s.testOnce(ctx, inner, req.Password, req.Entries, req.OnProgress)
 	}
-	return s.testOnce(ctx, req.Archive, req.Password, req.Entries)
+	return s.testOnce(ctx, req.Archive, req.Password, req.Entries, req.OnProgress)
 }
 
 func (s *sevenZip) Extract(ctx context.Context, req ExtractRequest, onProgress func(Progress)) error {
@@ -82,10 +82,11 @@ func (s *sevenZip) listOnce(ctx context.Context, archive, password string) ([]En
 	return entries, nil
 }
 
-func (s *sevenZip) testOnce(ctx context.Context, archive, password string, entries []string) error {
+func (s *sevenZip) testOnce(ctx context.Context, archive, password string, entries []string, onProgress func(Progress)) error {
 	res, err := s.base.run(ctx, runSpec{
-		args:     sevenZipTestArgs(archive, entries),
-		password: password,
+		args:       sevenZipTestArgs(archive, entries),
+		password:   password,
+		onProgress: onProgress,
 	})
 	if err != nil {
 		return err

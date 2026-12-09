@@ -17,6 +17,7 @@ import (
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
 	"easyzip/internal/codepage"
+	"easyzip/internal/compress"
 	"easyzip/internal/extract"
 	"easyzip/internal/fingerprint"
 	"easyzip/internal/password"
@@ -43,6 +44,11 @@ type Extractor interface {
 // PasswordTrier 是试库需要的最小接口，*password.Service 直接满足。
 type PasswordTrier interface {
 	Try(ctx context.Context, req password.Request) (password.Result, error)
+}
+
+// Compressor 是压缩任务需要的最小接口，*compress.Service 直接满足。
+type Compressor interface {
+	Compress(ctx context.Context, req compress.Request) (compress.Result, error)
 }
 
 // Options 是「全部 N 个」或单包覆盖的入队选项。指针字段用于区分「继承」
@@ -72,6 +78,19 @@ type SubmitRequest struct {
 	Kind     string   `json:"kind"`
 	Items    []Item   `json:"items"`
 	Defaults Defaults `json:"defaults"`
+
+	// 压缩分支字段，见 SPEC §9.2.2。
+	Sources      []string `json:"sources"`
+	Dest         string   `json:"dest"`
+	Format       string   `json:"format"`
+	Level        int      `json:"level"`
+	Password     *string  `json:"password"`
+	SplitSize    int64    `json:"splitSize"`
+	Method       string   `json:"method"`
+	Solid        *bool    `json:"solid"`
+	Dictionary   *string  `json:"dictionary"`
+	TestAfter    bool     `json:"testAfter"`
+	DeleteSource bool     `json:"deleteSource"`
 }
 
 // ListOptions 是任务列表查询。
@@ -88,6 +107,7 @@ type Manager struct {
 	st          *store.Store
 	access      PathChecker
 	svc         Extractor
+	comp        Compressor
 	pw          PasswordTrier
 	concurrency int
 
@@ -189,6 +209,13 @@ func (m *Manager) Stop() {
 func (m *Manager) SetPasswordTrier(pw PasswordTrier) {
 	m.mu.Lock()
 	m.pw = pw
+	m.mu.Unlock()
+}
+
+// SetCompressor 注入压缩服务；未配置时压缩入队返回 503。
+func (m *Manager) SetCompressor(c Compressor) {
+	m.mu.Lock()
+	m.comp = c
 	m.mu.Unlock()
 }
 
@@ -321,17 +348,17 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 	if uid <= 0 {
 		return out, apperr.New(apperr.CodeAuthRequired, "缺少身份信息", "请从飞牛桌面打开本应用")
 	}
-	if m.svc == nil {
-		return out, apperr.New(apperr.CodeInternal, "任务服务未配置", "反馈诊断信息")
-	}
 	kind := Kind(strings.ToLower(strings.TrimSpace(req.Kind)))
 	switch kind {
 	case "", KindExtract:
 		kind = KindExtract
 	case "compress":
-		return out, apperr.New(apperr.CodeInvalidRequest, "压缩任务尚未启用", "等待压缩功能上线")
+		return m.submitCompress(ctx, uid, req)
 	default:
-		return out, apperr.New(apperr.CodeInvalidRequest, "不支持的任务类型", "kind 只能是 extract")
+		return out, apperr.New(apperr.CodeInvalidRequest, "不支持的任务类型", "kind 只能是 extract 或 compress")
+	}
+	if m.svc == nil {
+		return out, apperr.New(apperr.CodeInternal, "任务服务未配置", "反馈诊断信息")
 	}
 	if len(req.Items) == 0 {
 		return out, apperr.New(apperr.CodeInvalidRequest, "至少提交一个文件", "选择一个或多个压缩包")
@@ -792,9 +819,6 @@ func (m *Manager) Cancel(uid int, id string, isAdmin bool) (*Job, error) {
 
 // Retry 复用同一 job id 重新入队，放到该用户队首。
 func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (*Job, error) {
-	if m.svc == nil {
-		return nil, apperr.New(apperr.CodeInternal, "任务服务未配置", "反馈诊断信息")
-	}
 	m.mu.Lock()
 	if err := m.ensureLoadedLocked(uid); err != nil {
 		m.mu.Unlock()
@@ -814,6 +838,33 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 	if j.State != StateFailed && j.State != StateCancelled {
 		m.mu.Unlock()
 		return nil, apperr.New(apperr.CodeJobStateConflict, "只有失败或已取消的任务可以重试", "刷新任务列表")
+	}
+	if j.Kind == KindCompress {
+		if j.PasswordSet && j.Password == "" {
+			m.mu.Unlock()
+			return nil, apperr.New(apperr.CodePasswordRequired, "加密压缩的密码未保留", "重新提交压缩任务并输入密码")
+		}
+		j.State = StateQueued
+		j.Progress = nil
+		j.CurrentFile = nil
+		j.Error = nil
+		j.Warnings = []Warning{}
+		j.EndedAt = nil
+		j.RetryAt = time.Time{}
+		j.PartPath = ""
+		j.Order = m.frontOrderLocked(j.OwnerUID)
+		if err := m.persistLocked(j.OwnerUID); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		m.wakeLocked()
+		out := cloneJob(j)
+		m.mu.Unlock()
+		return out, nil
+	}
+	if m.svc == nil {
+		m.mu.Unlock()
+		return nil, apperr.New(apperr.CodeInternal, "任务服务未配置", "反馈诊断信息")
 	}
 	if len(j.Source) == 0 {
 		m.mu.Unlock()

@@ -77,7 +77,9 @@ cd server
 
 **密码库与试库。** `internal/vault` 负责每用户 `vault.json`（AES-256-GCM）与 `vault.key` 的生成/校验、条目 CRUD、JSON/CSV/TXT 导入与导出；`internal/password` 按「显式密码 → 绑定条目 → 最近命中 → 库序」生成候选，全局串行，先列表探针再单条目测试，命中后更新 `lastUsedAt` 并写入 `archive-meta` 绑定。job 层在进入解压槽前调用试库：命中才带密码解压，全败转 `waiting_password`；候选验证由 `password.Service` 全局串行、不占并发槽，补密码先在 queued 内验证再占槽。`POST /api/jobs/password` 批量补密码并回原 order，`save` 为真时写入密码库。
 
-**尚未实现、但在规格与 ADR 中已定型的部分**：压缩（T10）、`/api/prefs` 与试库开关持久化、`/api/archives/preview` 内容预览、编码补救的重识别入口、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、`/api/archives/entries`、`PATCH /api/archives/encoding`、diagnostics、`/api/jobs` 系列（含补密码）与密码库端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
+**压缩。** `internal/compress` 与 extract 对称地执行单作业压缩：复核源可读与输出目录可写、目标重名时按 `X (2)` 加序号、先写 `<目标>.easyzip-part`，可选 `Test` 通过后原子 rename；分卷时 7zz 产出 `<半成品>.001…`，成功后逐个改名为 `<目标>.001…`，首卷路径写入任务的 `Dest`。12 种格式按 `internal/engine` 路由：7zz 出 7z/zip/tar/gz/bz2/xz，bsdtar 出 tar.gz/tar.bz2/tar.xz/tar.zst，纯 Go 出 zst/lz4/br 与 tar.lz4/tar.br（`internal/engine/native.go`，zstd/lz4/brotli 流式写并报未压缩字节进度）；解压侧 Go 原生库也读 zst/lz4/br 与 tar.lz4/tar.br，顺序见 SPEC §5.1。分卷与密码只对 7z/zip 生效，zip 加密固定 `-mem=AES256`；密码仍只走 stdin。任务层 `KindCompress` 复用全局并发池与用户轮转队列，`CompressFormat/Level/Method/Solid/Dictionary/SplitSize/TestAfter` 落在 `jobs.json`，`PartPath` 由 `OnPrepare` 记下供取消与重启清理；重启后加密压缩任务因密码不落盘直接失败为 `PASSWORD_REQUIRED`。首版压缩后删源返回 `INVALID_REQUEST`。
+
+**尚未实现、但在规格与 ADR 中已定型的部分**：`/api/prefs` 与试库开关持久化、`/api/archives/preview` 内容预览、编码补救的重识别入口、前端各页面。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、`/api/archives/entries`、`PATCH /api/archives/encoding`、diagnostics、`/api/jobs` 系列（含压缩与补密码）与密码库端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
 
 ## 领域文档与协作流程
 
