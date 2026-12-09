@@ -394,6 +394,16 @@ func unsupported(archive string) error {
 	return apperr.New(apperr.CodeUnsupportedFormat, "不支持这种格式", "确认文件扩展名，或换用支持的压缩格式")
 }
 
+// MayBeEncrypted 报告该压缩包格式是否可能带归档级密码。tar/gz 等流式
+// 格式没有归档级密码；试库前对它们多列一次目录只会白读一遍数据。
+func MayBeEncrypted(name string) bool {
+	switch archiveFormat(name) {
+	case "7z", "zip", "rar", "001", "z01", "r00":
+		return true
+	}
+	return false
+}
+
 // archiveFormat 识别逻辑格式；分卷后缀先归一化到内部格式。
 func archiveFormat(name string) string {
 	lower := strings.ToLower(filepath.Base(name))

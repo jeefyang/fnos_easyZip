@@ -42,6 +42,27 @@ func TestArchiveFormat(t *testing.T) {
 	}
 }
 
+func TestMayBeEncrypted(t *testing.T) {
+	cases := map[string]bool{
+		"a.7z":        true,
+		"a.7z.001":    true,
+		"a.zip":       true,
+		"a.zip.001":   true,
+		"a.rar":       true,
+		"a.part1.rar": true,
+		"a.001":       true,
+		"a.tar.gz":    false,
+		"a.tar":       false,
+		"a.gz":        false,
+		"a.iso":       false,
+	}
+	for name, want := range cases {
+		if got := MayBeEncrypted(name); got != want {
+			t.Fatalf("%s: got %v want %v", name, got, want)
+		}
+	}
+}
+
 func TestVolumeBase(t *testing.T) {
 	cases := []struct {
 		in   string

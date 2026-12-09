@@ -5,12 +5,14 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/engine"
 	"easyzip/internal/extract"
+	"easyzip/internal/password"
 )
 
 func (m *Manager) loop() {
@@ -30,59 +32,52 @@ func (m *Manager) loop() {
 }
 
 // dispatch 在有空槽时按用户轮转取 queued 任务。一个任务从解压到落位、删源
-// 全程占一个槽（SPEC §8.1）。
+// 全程占一个槽（SPEC §8.1）；试库不占槽，由 probeGate 全局串行。
 func (m *Manager) dispatch() {
 	for {
 		m.mu.Lock()
-		if m.stopping || m.waiting || m.ctx == nil || len(m.running) >= m.concurrency {
+		if m.stopping || m.waiting || m.ctx == nil {
 			m.mu.Unlock()
 			return
 		}
-		j := m.pickNextLocked()
+		// 已有任务在试库时，先跑不需要试库的排队任务，解压阶段照常并发。
+		rr := m.rr
+		j := m.pickNextLocked(len(m.probing) > 0)
 		if j == nil {
 			m.mu.Unlock()
 			return
 		}
-		now := m.now().UTC()
-		j.State = StateRunning
-		if j.StartedAt == nil {
-			j.StartedAt = &now
+		if m.needsProbeLocked(j) {
+			ctx := m.startProbeLocked(j)
+			m.wg.Add(1)
+			m.mu.Unlock()
+			go m.probe(ctx, j.ID)
+			continue
 		}
-		j.Attempts++
-		j.RetryAt = time.Time{}
-		j.Phase = nil
-		j.Progress = nil
-		j.CurrentFile = nil
-		// 每次开始执行都是全新尝试：清掉上一次尝试的落点、已删清单与告警。
-		j.Dest = nil
-		j.Deleted = nil
-		j.Warnings = []Warning{}
-		j.LastProgressAt = now
-		j.TempSize = 0
-		j.TempSampledAt = now
-		j.LandingDev = 0
-		j.LandingIno = 0
-		j.LandingHasID = false
-		ctx, cancel := context.WithCancel(m.ctx)
-		if len(m.running) == 0 {
-			m.idleCh = make(chan struct{})
+		if len(m.running) >= m.concurrency {
+			// 没有空槽时不消费轮转名额，否则会打乱用户间轮转。
+			m.rr = rr
+			m.mu.Unlock()
+			return
 		}
-		m.running[j.ID] = cancel
-		if err := m.persistLocked(j.OwnerUID); err != nil {
-			slog.Warn("任务启动时写分片失败", "job", j.ID, "err", err)
-		}
+		ctx := m.startRunLocked(j)
 		m.wg.Add(1)
 		m.mu.Unlock()
-
 		go m.run(ctx, j.ID)
 	}
 }
 
-func (m *Manager) pickNextLocked() *Job {
+func (m *Manager) pickNextLocked(skipProbe bool) *Job {
+	ready := func(j *Job) bool {
+		if j == nil || j.State != StateQueued || !m.readyLocked(j) {
+			return false
+		}
+		return !(skipProbe && m.needsProbeLocked(j))
+	}
 	users := make([]int, 0)
 	for uid, ids := range m.userJobs {
 		for _, id := range ids {
-			if j := m.jobs[id]; j != nil && j.State == StateQueued && m.readyLocked(j) {
+			if ready(m.jobs[id]) {
 				users = append(users, uid)
 				break
 			}
@@ -97,7 +92,7 @@ func (m *Manager) pickNextLocked() *Job {
 	var best *Job
 	for _, id := range m.userJobs[uid] {
 		j := m.jobs[id]
-		if j == nil || j.State != StateQueued || !m.readyLocked(j) {
+		if !ready(j) {
 			continue
 		}
 		if best == nil || j.Order < best.Order || (j.Order == best.Order && j.ID < best.ID) {
@@ -105,6 +100,81 @@ func (m *Manager) pickNextLocked() *Job {
 		}
 	}
 	return best
+}
+
+// needsProbeLocked 报告任务是否要先试库解析密码。只有可能带密码的格式
+// 才探测，避免为 tar.gz 这类没有归档级密码的包白列一遍目录。
+func (m *Manager) needsProbeLocked(j *Job) bool {
+	if m.pw == nil || !j.TryVault || j.Prepared {
+		return false
+	}
+	archive := ""
+	if j.Group != nil {
+		archive = j.Group.First
+	} else if len(j.Source) > 0 {
+		archive = j.Source[0]
+	}
+	return engine.MayBeEncrypted(archive)
+}
+
+// startProbeLocked 把任务标记为 running 并登记试库；不占解压槽。
+// 试库阶段不写 phase，崩溃恢复按 running + 空 phase 判 INTERRUPTED。
+func (m *Manager) startProbeLocked(j *Job) context.Context {
+	now := m.now().UTC()
+	j.State = StateRunning
+	if j.StartedAt == nil {
+		j.StartedAt = &now
+	}
+	j.Phase = nil
+	j.Progress = nil
+	j.CurrentFile = nil
+	j.Error = nil
+	j.PasswordTried = 0
+	j.LastProgressAt = now
+	j.TempSize = 0
+	j.TempSampledAt = now
+	ctx, cancel := context.WithCancel(m.ctx)
+	if m.workCountLocked() == 0 {
+		m.idleCh = make(chan struct{})
+	}
+	m.probing[j.ID] = cancel
+	if err := m.persistLocked(j.OwnerUID); err != nil {
+		slog.Warn("任务试库时写分片失败", "job", j.ID, "err", err)
+	}
+	return ctx
+}
+
+// startRunLocked 占用一个解压槽并复位本次尝试的执行期字段。
+func (m *Manager) startRunLocked(j *Job) context.Context {
+	now := m.now().UTC()
+	j.State = StateRunning
+	if j.StartedAt == nil {
+		j.StartedAt = &now
+	}
+	j.Attempts++
+	j.RetryAt = time.Time{}
+	j.Phase = nil
+	j.Progress = nil
+	j.CurrentFile = nil
+	// 每次开始执行都是全新尝试：清掉上一次尝试的落点、已删清单与告警。
+	j.Dest = nil
+	j.Deleted = nil
+	j.Warnings = []Warning{}
+	j.LastProgressAt = now
+	j.TempSize = 0
+	j.TempSampledAt = now
+	j.LandingDev = 0
+	j.LandingIno = 0
+	j.LandingHasID = false
+	ctx, cancel := context.WithCancel(m.ctx)
+	if m.workCountLocked() == 0 {
+		m.idleCh = make(chan struct{})
+	}
+	m.running[j.ID] = cancel
+	if err := m.persistLocked(j.OwnerUID); err != nil {
+		slog.Warn("任务启动时写分片失败", "job", j.ID, "err", err)
+	}
+	return ctx
 }
 
 func (m *Manager) readyLocked(j *Job) bool {
@@ -168,6 +238,141 @@ func (m *Manager) checkStalled() {
 		slog.Warn("任务长时间无进展，终止", "job", id, "stalledFor", now.Sub(j.LastProgressAt))
 		cancel()
 	}
+	for id, cancel := range m.probing {
+		j := m.jobs[id]
+		if j == nil || j.LastProgressAt.IsZero() || m.stalled[id] {
+			continue
+		}
+		if now.Sub(j.LastProgressAt) < m.stallTimeout {
+			continue
+		}
+		m.stalled[id] = true
+		slog.Warn("任务试库长时间无进展，终止", "job", id, "stalledFor", now.Sub(j.LastProgressAt))
+		cancel()
+	}
+}
+
+// probe 在解压槽之外解析密码：先试显式密码，再按试库顺序验证候选。
+// probeGate 保证同一时刻只有一个任务真正试库；命中或确认未加密后任务
+// 回到队列，等 dispatch 分到解压槽再开始解压。全败转 waiting_password。
+func (m *Manager) probe(ctx context.Context, id string) {
+	defer m.wg.Done()
+
+	m.mu.Lock()
+	j := m.jobs[id]
+	if j == nil || m.pw == nil {
+		m.finishProbingLocked(id)
+		m.mu.Unlock()
+		return
+	}
+	owner := j.OwnerUID
+	explicit := j.Password
+	archive := ""
+	if j.Group != nil {
+		archive = j.Group.First
+	} else if len(j.Source) > 0 {
+		archive = j.Source[0]
+	}
+	pw := m.pw
+	m.mu.Unlock()
+
+	var res password.Result
+	var err error
+	select {
+	case m.probeGate <- struct{}{}:
+		res, err = pw.Try(ctx, password.Request{
+			UID:      strconv.Itoa(owner),
+			Archive:  archive,
+			Explicit: explicit,
+			Auto:     true,
+			Progress: func(tried, total int, c password.Candidate) {
+				m.mu.Lock()
+				if cur := m.jobs[id]; cur != nil {
+					cur.PasswordTried = tried
+					cur.LastProgressAt = m.now()
+				}
+				m.mu.Unlock()
+			},
+		})
+		<-m.probeGate
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	defer m.finishProbingLocked(id)
+	cur := m.jobs[id]
+	if cur == nil {
+		return
+	}
+	stalled := m.stalled[id]
+	delete(m.stalled, id)
+	if m.stopping {
+		return
+	}
+	// 取消已由 Cancel 落盘，试库结果不再覆盖。
+	if cur.State == StateCancelled || cur.State == StateCancelling {
+		return
+	}
+	now := m.now().UTC()
+	if stalled {
+		cur.State = StateFailed
+		cur.EndedAt = &now
+		cur.Progress = nil
+		cur.CurrentFile = nil
+		cur.Error = &Error{
+			Code:    string(apperr.CodeStalled),
+			Message: "任务长时间无进展，已终止",
+			Hint:    "重试任务",
+		}
+		m.pruneHistoryLocked(cur.OwnerUID)
+		if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
+			slog.Warn("任务试库停滞时写分片失败", "job", id, "err", persistErr)
+		}
+		m.wakeLocked()
+		return
+	}
+	if err != nil && ctx.Err() != nil {
+		// 用户取消或进程退出：取消已落盘；停止交给重启恢复收敛。
+		return
+	}
+	if err != nil {
+		// 试库无法判断（损坏、缺卷、权限等）：交给解压阶段按统一顺序归因。
+		cur.Prepared = true
+		cur.Password = ""
+		cur.State = StateQueued
+	} else {
+		switch {
+		case res.NotEncrypted:
+			cur.Prepared = true
+			cur.Password = ""
+			cur.State = StateQueued
+		case res.Hit != nil:
+			cur.Prepared = true
+			cur.Password = res.Hit.Password
+			cur.PasswordTried = res.Tried
+			cur.State = StateQueued
+		case res.AllFailed:
+			cur.State = StateWaitingPassword
+			cur.PasswordTried = res.Tried
+			cur.Phase = nil
+			cur.Progress = nil
+			cur.CurrentFile = nil
+			cur.Error = nil
+		}
+	}
+	if cur.State == StateQueued {
+		cur.Phase = nil
+		cur.Progress = nil
+		cur.CurrentFile = nil
+		cur.Error = nil
+		cur.RetryAt = time.Time{}
+	}
+	if persistErr := m.persistLocked(cur.OwnerUID); persistErr != nil {
+		slog.Warn("任务试库结束时写分片失败", "job", id, "err", persistErr)
+	}
+	m.wakeLocked()
 }
 
 func applyTempSample(j *Job, size int64, now time.Time) bool {
@@ -180,11 +385,26 @@ func applyTempSample(j *Job, size int64, now time.Time) bool {
 	return grew
 }
 
-// finishRunningLocked 释放运行槽；最后一个槽释放时关闭 idleCh，
-// 供热更等待「只等 running」。
+// finishRunningLocked 释放运行槽；最后一个工作量（解压或试库）释放时
+// 关闭 idleCh，供热更等待「只等 running」。
 func (m *Manager) finishRunningLocked(id string) {
 	delete(m.running, id)
-	if len(m.running) == 0 {
+	m.maybeIdleLocked()
+}
+
+func (m *Manager) finishProbingLocked(id string) {
+	delete(m.probing, id)
+	m.maybeIdleLocked()
+}
+
+// workCountLocked 是占用心跳的工作量：解压槽 + 试库。试库不占解压槽，
+// 但热更时应等它结束，避免 exec 打断引擎子进程。
+func (m *Manager) workCountLocked() int {
+	return len(m.running) + len(m.probing)
+}
+
+func (m *Manager) maybeIdleLocked() {
+	if m.workCountLocked() == 0 {
 		close(m.idleCh)
 	}
 }
@@ -369,12 +589,17 @@ func (m *Manager) run(ctx context.Context, id string) {
 		cur.Progress = nil
 		cur.CurrentFile = nil
 	case isPassword(err):
-		// 补密码端点由 T5 提供；本票只负责进入 waiting_password 并释放槽位。
+		// 密码类失败转 waiting_password，保留 jobId 与队列位置。
+		// 已试库的任务不重复计数；未试库时只计显式密码这一条。
 		cur.State = StateWaitingPassword
-		cur.PasswordTried++
+		if !cur.Prepared && cur.Password != "" {
+			cur.PasswordTried++
+		}
 		cur.Phase = nil
 		cur.Progress = nil
 		cur.CurrentFile = nil
+		cur.Error = nil
+		removeJobTemp(cur)
 	default:
 		if cur.Attempts < 2 && isTransient(err) {
 			// 临时 IO / 文件占用类错误：延迟 2 秒从零重来一次（SPEC §8.2）。
@@ -385,6 +610,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 			cur.Dest = nil
 			cur.Deleted = nil
 			cur.Warnings = []Warning{}
+			cur.Prepared = false
 			cur.LandingDev = 0
 			cur.LandingIno = 0
 			cur.LandingHasID = false

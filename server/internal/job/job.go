@@ -116,7 +116,10 @@ type Job struct {
 	DeleteSource bool           `json:"-"`
 	TryVault     bool           `json:"-"`
 	Password     string         `json:"-"`
-	RetryAt      time.Time      `json:"-"`
+	// Prepared 表示本次尝试的密码已由试库解析完成（命中或确认未加密）。
+	// 只在内存里有效；重启或用户补密码后重新解析。
+	Prepared bool      `json:"-"`
+	RetryAt  time.Time `json:"-"`
 	// LastProgressAt 是运行中最近一次阶段、进度、落点或删源进展的时间，
 	// 只用于 30 分钟停滞看门狗；不落盘（SPEC §8.1）。
 	LastProgressAt time.Time `json:"-"`

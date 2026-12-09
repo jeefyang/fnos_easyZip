@@ -17,6 +17,7 @@ import (
 	"easyzip/internal/apperr"
 	"easyzip/internal/authz"
 	"easyzip/internal/extract"
+	"easyzip/internal/password"
 	"easyzip/internal/paths"
 	"easyzip/internal/store"
 )
@@ -35,6 +36,11 @@ type Extractor interface {
 	SnapshotGroup(g *extract.Group) error
 	ResolveBase(ctx context.Context, uid int, dest, first string) (string, error)
 	Extract(ctx context.Context, req extract.Request) (extract.Result, error)
+}
+
+// PasswordTrier 是试库需要的最小接口，*password.Service 直接满足。
+type PasswordTrier interface {
+	Try(ctx context.Context, req password.Request) (password.Result, error)
 }
 
 // Options 是「全部 N 个」或单包覆盖的入队选项。指针字段用于区分「继承」
@@ -80,14 +86,19 @@ type Manager struct {
 	st          *store.Store
 	access      PathChecker
 	svc         Extractor
+	pw          PasswordTrier
 	concurrency int
 
 	jobs     map[string]*Job
 	userJobs map[int][]string
 	loaded   map[int]bool
 	running  map[string]context.CancelFunc
+	probing  map[string]context.CancelFunc
 	retrying map[string]bool
 	stalled  map[string]bool
+
+	// probeGate 保证同一时刻只有一个试库真正执行；试库不占解压槽。
+	probeGate chan struct{}
 
 	ctx      context.Context
 	stop     context.CancelFunc
@@ -125,8 +136,10 @@ func NewManager(st *store.Store, access PathChecker, svc Extractor, concurrency 
 		userJobs:     make(map[int][]string),
 		loaded:       make(map[int]bool),
 		running:      make(map[string]context.CancelFunc),
+		probing:      make(map[string]context.CancelFunc),
 		retrying:     make(map[string]bool),
 		stalled:      make(map[string]bool),
+		probeGate:    make(chan struct{}, 1),
 		wake:         make(chan struct{}, 1),
 		idleCh:       closedChan(),
 		now:          time.Now,
@@ -174,13 +187,20 @@ func (m *Manager) Stop() {
 	m.wg.Wait()
 }
 
-// WaitRunning 阻塞到当前没有 running 任务，或 ctx 结束。
+// SetPasswordTrier 注入试库服务；应在 Start 前调用。
+func (m *Manager) SetPasswordTrier(pw PasswordTrier) {
+	m.mu.Lock()
+	m.pw = pw
+	m.mu.Unlock()
+}
+
+// WaitRunning 阻塞到当前没有解压或试库任务，或 ctx 结束。
 // 等待期间暂停派发新任务，避免热更 exec 前又有 queued 任务被启动；
-// 只等 running，queued/waiting_password 不阻塞换进程（SPEC §8.2）。
+// queued/waiting_password 不阻塞换进程（SPEC §8.2）。
 // 热更流程应在同一时刻只调用一次。
 func (m *Manager) WaitRunning(ctx context.Context) error {
 	m.mu.Lock()
-	if len(m.running) == 0 {
+	if m.workCountLocked() == 0 {
 		m.mu.Unlock()
 		return nil
 	}
@@ -219,6 +239,75 @@ func (m *Manager) SetConcurrency(n int) error {
 	m.wakeLocked()
 	m.mu.Unlock()
 	return nil
+}
+
+// maxJobPasswordBytes 与密码库条目上限一致（SPEC §9.2）。
+const maxJobPasswordBytes = 1024
+
+// SetPassword 批量补密码：把密码应用到本人的 queued/waiting_password 任务。
+// waiting_password 回到原 order 重新排队；运行中的任务无法改密码，直接跳过。
+// 密码不落盘，进程重启后仍需重新提供（SPEC §8.1、§8.3）。
+func (m *Manager) SetPassword(uid int, ids []string, password string) ([]*Job, error) {
+	if uid <= 0 {
+		return nil, apperr.New(apperr.CodeAuthRequired, "缺少身份信息", "请从飞牛桌面打开本应用")
+	}
+	if len(ids) == 0 {
+		return nil, apperr.New(apperr.CodeInvalidRequest, "至少提供一个任务 id", "刷新任务列表后重试")
+	}
+	if password == "" {
+		return nil, apperr.New(apperr.CodeInvalidRequest, "密码不能为空", "输入密码后重试")
+	}
+	if len(password) > maxJobPasswordBytes {
+		return nil, apperr.New(apperr.CodeInvalidRequest, "密码过长", "密码不能超过 1024 字节")
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.ensureLoadedLocked(uid); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(ids))
+	var targets []*Job
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		j := m.jobs[id]
+		if j == nil || j.OwnerUID != uid {
+			return nil, jobNotFound()
+		}
+		targets = append(targets, j)
+	}
+	out := []*Job{}
+	changed := false
+	for _, j := range targets {
+		if j.State != StateQueued && j.State != StateWaitingPassword {
+			continue
+		}
+		j.Password = password
+		j.Prepared = false
+		j.PasswordTried = 0
+		j.Error = nil
+		j.Phase = nil
+		j.Progress = nil
+		j.CurrentFile = nil
+		j.RetryAt = time.Time{}
+		if j.State == StateWaitingPassword {
+			removeJobTemp(j)
+			j.State = StateQueued
+			j.EndedAt = nil
+		}
+		changed = true
+		out = append(out, cloneJob(j))
+	}
+	if changed {
+		if err := m.persistLocked(uid); err != nil {
+			return nil, err
+		}
+		m.wakeLocked()
+	}
+	return out, nil
 }
 
 // Submit 执行 R0 归组、去重与入队。单包失败进 rejected[]，不影响其余项。
@@ -624,6 +713,23 @@ func (m *Manager) Cancel(uid int, id string, isAdmin bool) (*Job, error) {
 		m.wakeLocked()
 		return cloneJob(j), nil
 	case StateRunning:
+		if cancel, ok := m.probing[id]; ok {
+			// 试库中取消：立即 cancelled，不等进程退出（SPEC §8.1）。
+			now := m.now().UTC()
+			j.State = StateCancelled
+			j.EndedAt = &now
+			j.Progress = nil
+			j.CurrentFile = nil
+			j.Error = nil
+			removeJobTemp(j)
+			cancel()
+			m.pruneHistoryLocked(j.OwnerUID)
+			if err := m.persistLocked(j.OwnerUID); err != nil {
+				return nil, err
+			}
+			m.wakeLocked()
+			return cloneJob(j), nil
+		}
 		if j.Phase != nil && *j.Phase != string(extract.PhaseExtracting) {
 			return nil, apperr.New(apperr.CodeJobStateConflict, "作业已进入落位阶段，无法取消", "等待作业完成")
 		}
@@ -740,6 +846,7 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 	j.Deleted = nil
 	j.EndedAt = nil
 	j.PasswordTried = 0
+	j.Prepared = false
 	j.RetryAt = time.Time{}
 	j.LandingDev = 0
 	j.LandingIno = 0
