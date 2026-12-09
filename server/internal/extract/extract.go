@@ -44,13 +44,14 @@ type Warning struct {
 
 // 告警码。它们是 done 任务的 warnings[]，不是 failed 的 error.code。
 const (
-	WarningSourceKeptNoFiles      = "SOURCE_KEPT_NO_FILES"
-	WarningSourceDeleteDenied     = "SOURCE_DELETE_DENIED"
-	WarningSourceDeleteSkipped    = "SOURCE_DELETE_SKIPPED"
-	WarningSourceDeletePartial    = "SOURCE_DELETE_PARTIAL"
-	WarningSourceDeleteIncomplete = "SOURCE_DELETE_INCOMPLETE"
-	WarningJunkRemoveFailed       = "JUNK_REMOVE_FAILED"
-	WarningTempCleanupFailed      = "TEMP_CLEANUP_FAILED"
+	WarningSourceKeptNoFiles       = "SOURCE_KEPT_NO_FILES"
+	WarningSourceDeleteDenied      = "SOURCE_DELETE_DENIED"
+	WarningSourceDeleteSkipped     = "SOURCE_DELETE_SKIPPED"
+	WarningSourceDeletePartial     = "SOURCE_DELETE_PARTIAL"
+	WarningSourceDeleteIncomplete  = "SOURCE_DELETE_INCOMPLETE"
+	WarningSourceDeleteInterrupted = "SOURCE_DELETE_INTERRUPTED"
+	WarningJunkRemoveFailed        = "JUNK_REMOVE_FAILED"
+	WarningTempCleanupFailed       = "TEMP_CLEANUP_FAILED"
 )
 
 // Result 是一次单包解压的结果。
@@ -81,6 +82,11 @@ type Request struct {
 	Group      *Group
 	OnProgress func(engine.Progress)
 	OnPhase    func(Phase)
+	// OnTarget 在落位 rename 前收到确切目标路径与源 dev/ino。任务层据此
+	// 落盘最终路径和身份，供崩溃恢复判断落位是否真的完成。
+	OnTarget func(target string, dev, ino uint64, hasID bool)
+	// OnDeleted 在每成功删除一个源文件后收到其路径，供任务层逐条落盘。
+	OnDeleted func(string)
 }
 
 // Engine 是解压所需的最小引擎接口，便于测试替换 *engine.Manager。
@@ -172,7 +178,7 @@ func (s *Service) Extract(ctx context.Context, req Request) (Result, error) {
 	res.SingleRoot = info.SingleRoot
 
 	emitPhase(req.OnPhase, PhaseLanding)
-	target, landWarnings, err := land(base, temp, group.PackageName, info, !req.DisableSmart)
+	target, landWarnings, err := land(base, temp, group.PackageName, info, !req.DisableSmart, req.OnTarget)
 	if err != nil {
 		return res, err
 	}
@@ -199,7 +205,7 @@ func (s *Service) Extract(ctx context.Context, req Request) (Result, error) {
 		return res, nil
 	}
 	emitPhase(req.OnPhase, PhaseDeleting)
-	deleted, deleteWarnings, err := s.DeleteSource(ctx, req.UID, group)
+	deleted, deleteWarnings, err := s.deleteSource(ctx, req.UID, group, req.OnDeleted)
 	if err != nil {
 		return res, err
 	}

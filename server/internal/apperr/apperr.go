@@ -26,6 +26,8 @@ const (
 	CodeExpansionLimit    Code = "EXPANSION_LIMIT"
 	CodeJobNotFound       Code = "JOB_NOT_FOUND"
 	CodeJobCancelled      Code = "JOB_CANCELLED"
+	CodeInterrupted       Code = "INTERRUPTED"
+	CodeStalled           Code = "STALLED"
 	CodeJobStateConflict  Code = "JOB_STATE_CONFLICT"
 	CodeOrderFixed        Code = "ORDER_FIXED"
 	CodeDuplicateJob      Code = "DUPLICATE_JOB"

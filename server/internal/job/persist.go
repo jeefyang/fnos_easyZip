@@ -22,6 +22,9 @@ type jobRecord struct {
 	SmartExtract bool           `json:"smartExtract"`
 	DeleteSource bool           `json:"deleteSource"`
 	TryVault     bool           `json:"tryVault"`
+	LandingDev   uint64         `json:"landingDev,omitempty"`
+	LandingIno   uint64         `json:"landingIno,omitempty"`
+	LandingHasID bool           `json:"landingHasID,omitempty"`
 }
 
 func toRecord(j *Job) jobRecord {
@@ -39,6 +42,9 @@ func toRecord(j *Job) jobRecord {
 		SmartExtract: j.SmartExtract,
 		DeleteSource: j.DeleteSource,
 		TryVault:     j.TryVault,
+		LandingDev:   j.LandingDev,
+		LandingIno:   j.LandingIno,
+		LandingHasID: j.LandingHasID,
 	}
 }
 
@@ -52,6 +58,9 @@ func fromRecord(rec jobRecord) *Job {
 	j.SmartExtract = rec.SmartExtract
 	j.DeleteSource = rec.DeleteSource
 	j.TryVault = rec.TryVault
+	j.LandingDev = rec.LandingDev
+	j.LandingIno = rec.LandingIno
+	j.LandingHasID = rec.LandingHasID
 	j.Password = ""
 	j.Progress = nil
 	j.CurrentFile = nil

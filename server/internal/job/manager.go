@@ -87,19 +87,25 @@ type Manager struct {
 	loaded   map[int]bool
 	running  map[string]context.CancelFunc
 	retrying map[string]bool
+	stalled  map[string]bool
 
 	ctx      context.Context
 	stop     context.CancelFunc
 	wg       sync.WaitGroup
 	wake     chan struct{}
+	idleCh   chan struct{}
 	rr       int
 	stopping bool
+	waiting  bool
 	started  bool
 
 	now   func() time.Time
 	idgen func(time.Time) string
 
-	retryDelay time.Duration
+	retryDelay   time.Duration
+	stallTimeout time.Duration
+	tempSample   time.Duration
+	maxHistory   int
 }
 
 // NewManager 创建任务管理器。concurrency 为 0 时默认 2，超出 1–4 时收敛。
@@ -111,24 +117,36 @@ func NewManager(st *store.Store, access PathChecker, svc Extractor, concurrency 
 		concurrency = 4
 	}
 	return &Manager{
-		st:          st,
-		access:      access,
-		svc:         svc,
-		concurrency: concurrency,
-		jobs:        make(map[string]*Job),
-		userJobs:    make(map[int][]string),
-		loaded:      make(map[int]bool),
-		running:     make(map[string]context.CancelFunc),
-		retrying:    make(map[string]bool),
-		wake:        make(chan struct{}, 1),
-		now:         time.Now,
-		idgen:       NewID,
-		retryDelay:  2 * time.Second,
+		st:           st,
+		access:       access,
+		svc:          svc,
+		concurrency:  concurrency,
+		jobs:         make(map[string]*Job),
+		userJobs:     make(map[int][]string),
+		loaded:       make(map[int]bool),
+		running:      make(map[string]context.CancelFunc),
+		retrying:     make(map[string]bool),
+		stalled:      make(map[string]bool),
+		wake:         make(chan struct{}, 1),
+		idleCh:       closedChan(),
+		now:          time.Now,
+		idgen:        NewID,
+		retryDelay:   2 * time.Second,
+		stallTimeout: 30 * time.Minute,
+		tempSample:   30 * time.Second,
+		maxHistory:   maxTerminalHistory,
 	}
 }
 
+func closedChan() chan struct{} {
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}
+
 // Start 启动调度循环。重复调用无副作用。
-// T9 会在启动时合并 users/*/jobs.json 并收敛中断状态；本票只启动调度循环。
+// 启动时先合并 users/*/jobs.json，按 SPEC §8.2 的 phase 矩阵收敛中断任务，
+// 再开始调度；恢复失败的分片只记日志，不阻止服务启动。
 func (m *Manager) Start(ctx context.Context) {
 	m.mu.Lock()
 	if m.started {
@@ -137,6 +155,9 @@ func (m *Manager) Start(ctx context.Context) {
 	}
 	m.started = true
 	m.ctx, m.stop = context.WithCancel(ctx)
+	if err := m.recoverLocked(); err != nil {
+		slog.Warn("任务恢复未完全成功", "err", err)
+	}
 	m.wg.Add(1)
 	m.mu.Unlock()
 	go m.loop()
@@ -151,6 +172,34 @@ func (m *Manager) Stop() {
 	}
 	m.mu.Unlock()
 	m.wg.Wait()
+}
+
+// WaitRunning 阻塞到当前没有 running 任务，或 ctx 结束。
+// 等待期间暂停派发新任务，避免热更 exec 前又有 queued 任务被启动；
+// 只等 running，queued/waiting_password 不阻塞换进程（SPEC §8.2）。
+// 热更流程应在同一时刻只调用一次。
+func (m *Manager) WaitRunning(ctx context.Context) error {
+	m.mu.Lock()
+	if len(m.running) == 0 {
+		m.mu.Unlock()
+		return nil
+	}
+	m.waiting = true
+	ch := m.idleCh
+	m.mu.Unlock()
+
+	var err error
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	m.mu.Lock()
+	m.waiting = false
+	m.wakeLocked()
+	m.mu.Unlock()
+	return err
 }
 
 // Concurrency 返回当前全局并发数。
@@ -568,6 +617,7 @@ func (m *Manager) Cancel(uid int, id string, isAdmin bool) (*Job, error) {
 		j.EndedAt = &now
 		j.Progress = nil
 		j.CurrentFile = nil
+		m.pruneHistoryLocked(j.OwnerUID)
 		if err := m.persistLocked(j.OwnerUID); err != nil {
 			return nil, err
 		}
@@ -691,6 +741,9 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 	j.EndedAt = nil
 	j.PasswordTried = 0
 	j.RetryAt = time.Time{}
+	j.LandingDev = 0
+	j.LandingIno = 0
+	j.LandingHasID = false
 	j.Order = m.frontOrderLocked(owner)
 	if err := m.persistLocked(j.OwnerUID); err != nil {
 		return nil, err
@@ -807,15 +860,26 @@ func (m *Manager) ensureLoadedLocked(uid int) error {
 	if m.loaded[uid] {
 		return nil
 	}
-	m.loaded[uid] = true
 	if m.st == nil {
+		m.loaded[uid] = true
 		return nil
 	}
 	var f jobsFile
 	found, err := m.st.ReadJSON(strconv.Itoa(uid), store.FileJobs, &f)
 	if err != nil {
+		// 损坏分片隔离后从空历史继续；原文件保留为 jobs.json.bad-<时间戳>。
+		var corrupt *store.CorruptError
+		if errors.As(err, &corrupt) {
+			backup, qerr := m.st.Quarantine(strconv.Itoa(uid), store.FileJobs)
+			if qerr == nil {
+				slog.Warn("任务分片损坏，已隔离", "uid", uid, "backup", backup)
+				m.loaded[uid] = true
+				return nil
+			}
+		}
 		return apperr.Wrap(err, "读取任务分片失败")
 	}
+	m.loaded[uid] = true
 	if !found {
 		return nil
 	}
