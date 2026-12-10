@@ -1,13 +1,14 @@
 import "./style.css";
 import type {
-  AppState, ArchiveEntry, ArchiveItem, FileNode, Job, JobFilter, Prefs, Route,
+  AppState, ArchiveEntry, ArchiveItem, FileNode, Job, JobFilter, PickerPurpose, Prefs, Route,
   ScanPackage, Theme
 } from "./types";
 import {
   addVaultEntry, ApiError, bootstrap as bootstrapApi, cancelJob, clearFinished,
-  createCompressJob, createExtractJobs, deleteVaultEntry, listDir, loadEntries, loadPreview,
-  rememberEncoding, retryJob, saveConcurrency, savePrefs, scanFolder, setMockMode,
-  submitJobPassword
+  createCompressJob, createExtractJobs, deleteVaultEntry, exportVault, fetchDiagnostics,
+  importVault, listDir, listJobs, loadEntries, loadPreview, loadVault, rememberEncoding,
+  reorderJobs, retryJob, saveConcurrency, savePrefs, scanFolder, setMockMode,
+  submitJobPassword, uploadUpdate
 } from "./api";
 import { allFileIds, findNode } from "./archive";
 import {
@@ -23,6 +24,7 @@ let toastTimer: number | undefined;
 let pickerSeq = 0;
 let previewSeq = 0;
 let dragArchiveId = "";
+let dragJobId = "";
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.message;
@@ -52,8 +54,60 @@ function persistMockPreference(value: boolean): void {
   }
 }
 
+interface FocusSnapshot {
+  key: string;
+  value: string;
+  start: number | null;
+  end: number | null;
+}
+
+function focusKey(el: HTMLElement): string {
+  const field = el as HTMLInputElement;
+  return [
+    el.tagName, el.id, field.form?.dataset.form || "", field.form?.dataset.id || "", field.name || "",
+    el.dataset.field || "", el.dataset.action || "", el.dataset.id || "", el.dataset.path || ""
+  ].join("|");
+}
+
+function captureFocus(): FocusSnapshot | null {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el || el === document.body || !appEl.contains(el)) return null;
+  if (!["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(el.tagName)) return null;
+  const field = el as HTMLInputElement;
+  return {
+    key: focusKey(el),
+    value: field.value ?? "",
+    start: field.selectionStart ?? null,
+    end: field.selectionEnd ?? null
+  };
+}
+
+function restoreFocus(snapshot: FocusSnapshot): void {
+  const candidates = appEl.querySelectorAll<HTMLElement>("input,select,textarea,button");
+  for (const el of candidates) {
+    if (focusKey(el) !== snapshot.key) continue;
+    const field = el as HTMLInputElement;
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
+      field.type !== "checkbox" && field.type !== "radio" && field.value !== snapshot.value) {
+      field.value = snapshot.value;
+    }
+    el.focus({ preventScroll: true });
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && snapshot.start !== null) {
+      try {
+        el.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start);
+      } catch {
+        // 某些输入类型不支持选区，忽略。
+      }
+    }
+    return;
+  }
+}
+
 function render(): void {
   const state = store.get();
+  const focus = captureFocus();
+  const advancedOpen = Array.from(appEl.querySelectorAll<HTMLDetailsElement>("details.advanced"),
+    (details) => details.open);
   document.documentElement.dataset.theme = state.prefs.theme;
   const main = appEl.querySelector<HTMLElement>(".main");
   const scrollTop = main?.scrollTop ?? 0;
@@ -63,6 +117,10 @@ function render(): void {
   appEl.querySelectorAll<HTMLInputElement>('input[data-indeterminate="1"]').forEach((input) => {
     input.indeterminate = true;
   });
+  appEl.querySelectorAll<HTMLDetailsElement>("details.advanced").forEach((details, index) => {
+    details.open = advancedOpen[index] ?? false;
+  });
+  if (focus) restoreFocus(focus);
 }
 
 function showToast(message: string): void {
@@ -328,11 +386,13 @@ async function navigatePicker(path: string): Promise<void> {
   }
 }
 
-function openPicker(mode: "file" | "folder", purpose: "add" | "dest"): void {
+function openPicker(mode: "file" | "folder", purpose: PickerPurpose): void {
   const s = store.get();
-  const start = (purpose === "dest" || s.extract.destMode === "custom") && s.extract.dest
+  const start = purpose === "dest-extract" && s.extract.dest
     ? s.extract.dest
-    : (s.context.accessibleFolders[0] || s.prefs.defaultDir || "/");
+    : purpose === "dest-compress" && s.compress.dest
+      ? s.compress.dest
+      : (s.context.accessibleFolders[0] || s.prefs.defaultDir || "/");
   store.set({
     picker: { open: true, mode, purpose, path: start, entries: [], loading: true, error: null, selected: [] }
   });
@@ -347,10 +407,36 @@ function closePicker(): void {
 async function confirmPicker(): Promise<void> {
   const s = store.get();
   const picker = s.picker;
-  if (picker.purpose === "dest") {
+  if (picker.purpose === "dest-extract") {
     store.set({ extract: { ...s.extract, destMode: "custom", dest: picker.path } });
     closePicker();
     showToast("解压到 " + picker.path);
+    return;
+  }
+  if (picker.purpose === "dest-compress") {
+    store.set({ compress: { ...s.compress, dest: picker.path } });
+    closePicker();
+    showToast("保存到 " + picker.path);
+    return;
+  }
+  if (picker.purpose === "compress-folder") {
+    const sources = s.compress.sources.includes(picker.path)
+      ? s.compress.sources
+      : [...s.compress.sources, picker.path];
+    store.set({ compress: { ...s.compress, sources } });
+    closePicker();
+    showToast("已添加文件夹：" + picker.path);
+    return;
+  }
+  if (picker.purpose === "compress-files") {
+    if (!picker.selected.length) {
+      showToast("先勾选文件");
+      return;
+    }
+    const sources = [...new Set([...s.compress.sources, ...picker.selected])];
+    store.set({ compress: { ...s.compress, sources } });
+    closePicker();
+    showToast("已添加 " + picker.selected.length + " 个文件");
     return;
   }
   if (picker.mode === "file") {
@@ -418,6 +504,12 @@ async function startExtract(): Promise<void> {
   }
 }
 
+function sourceBaseName(path: string): string {
+  const base = fileBase(path);
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(0, dot) : base;
+}
+
 async function startCompress(): Promise<void> {
   const s = store.get();
   const c = s.compress;
@@ -425,7 +517,7 @@ async function startCompress(): Promise<void> {
     showToast("先添加来源");
     return;
   }
-  if (!c.name.trim()) {
+  if (!c.separate && !c.name.trim()) {
     showToast("给压缩包起个名字");
     return;
   }
@@ -433,12 +525,37 @@ async function startCompress(): Promise<void> {
     showToast("两次密码不一致");
     return;
   }
+  if (c.password && c.format !== "7z" && c.format !== "zip") {
+    showToast("只有 7z 与 zip 支持加密");
+    return;
+  }
+  if (!c.dest.trim()) {
+    showToast("选择保存目录");
+    return;
+  }
+  const usedNames = new Map<string, number>();
+  const tasks = c.separate
+    ? c.sources.map((source) => {
+      const base = sourceBaseName(source);
+      const count = (usedNames.get(base) || 0) + 1;
+      usedNames.set(base, count);
+      const name = count === 1 ? base : base + " (" + count + ")";
+      return { ...c, name, password: "", password2: "", sources: [source] };
+    })
+    : [c];
+  const created: Job[] = [];
   try {
-    const job = await createCompressJob(c);
-    store.set({ jobs: [job, ...s.jobs], queueFilter: "running" });
+    for (const task of tasks) {
+      created.push(await createCompressJob({ ...task, password: c.password }));
+    }
+    store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "running" });
     navigate("queue");
-    showToast("已加入压缩队列");
+    showToast("已加入压缩队列：" + created.length + " 个任务");
   } catch (error) {
+    if (created.length) {
+      store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "running" });
+      navigate("queue");
+    }
     showToast("提交失败：" + errorText(error));
   }
 }
@@ -491,13 +608,68 @@ function updateJob(updated: Job | null): void {
   store.set({ jobs: s.jobs.map((job) => job.id === updated.id ? updated : job) });
 }
 
+let jobsSeq = 0;
+
+async function refreshJobs(): Promise<void> {
+  if (document.hidden) return;
+  const seq = ++jobsSeq;
+  try {
+    const page = await listJobs();
+    if (seq !== jobsSeq) return;
+    const s = store.get();
+    const pageIds = new Set(page.jobs.map((job) => job.id));
+    const tail = s.jobs.filter((job) => !pageIds.has(job.id));
+    const jobs = [...page.jobs, ...tail];
+    const patch: Partial<AppState> = {};
+    if (JSON.stringify(jobs) !== JSON.stringify(s.jobs)) patch.jobs = jobs;
+    if (!tail.length && s.jobsCursor !== page.nextCursor) {
+      patch.jobsCursor = page.nextCursor;
+    }
+    if (Object.keys(patch).length) store.set(patch);
+  } catch {
+    // 轮询失败保持现有列表，由下一次轮询重试。
+  }
+}
+
+async function loadMoreJobs(): Promise<void> {
+  const cursor = store.get().jobsCursor;
+  if (!cursor) return;
+  try {
+    const page = await listJobs(cursor);
+    const s = store.get();
+    const seen = new Set(s.jobs.map((job) => job.id));
+    store.set({
+      jobs: [...s.jobs, ...page.jobs.filter((job) => !seen.has(job.id))],
+      jobsCursor: page.nextCursor
+    });
+  } catch (error) {
+    showToast("加载更多失败：" + errorText(error));
+  }
+}
+
 function handleDragStart(event: DragEvent): void {
+  const jobRow = (event.target as HTMLElement).closest<HTMLElement>(".job-card[data-reorder='1']");
+  if (jobRow) {
+    dragJobId = jobRow.dataset.jobId || "";
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", dragJobId);
+    }
+    return;
+  }
   const row = (event.target as HTMLElement).closest<HTMLElement>(".pkg");
   dragArchiveId = row?.dataset.id || "";
   if (row && event.dataTransfer) event.dataTransfer.effectAllowed = "move";
 }
 
 function handleDragOver(event: DragEvent): void {
+  if (dragJobId) {
+    const jobRow = (event.target as HTMLElement).closest<HTMLElement>(".job-card[data-reorder='1']");
+    if (!jobRow || jobRow.dataset.jobId === dragJobId) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    return;
+  }
   const row = (event.target as HTMLElement).closest<HTMLElement>(".pkg");
   if (!row || !dragArchiveId || row.dataset.id === dragArchiveId) return;
   event.preventDefault();
@@ -506,6 +678,42 @@ function handleDragOver(event: DragEvent): void {
 
 function handleDrop(event: DragEvent): void {
   event.preventDefault();
+  if (dragJobId) {
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".job-card[data-reorder='1']");
+    const targetJobId = row?.dataset.jobId || "";
+    const sourceJobId = dragJobId;
+    dragJobId = "";
+    if (!targetJobId || targetJobId === sourceJobId) return;
+    const s = store.get();
+    const reorderable = s.jobs.filter((job) => job.state === "queued" || job.state === "waiting_password");
+    const from = reorderable.findIndex((job) => job.id === sourceJobId);
+    const to = reorderable.findIndex((job) => job.id === targetJobId);
+    if (from < 0 || to < 0) return;
+    const [moved] = reorderable.splice(from, 1);
+    reorderable.splice(to, 0, moved);
+    const order = reorderable.map((job) => job.id);
+    const byId = new Map(s.jobs.map((job) => [job.id, job]));
+    const next = [...s.jobs];
+    const current = next.findIndex((job) => job.id === sourceJobId);
+    const target = next.findIndex((job) => job.id === targetJobId);
+    if (current >= 0 && target >= 0) {
+      next.splice(current, 1);
+      next.splice(target, 0, byId.get(sourceJobId)!);
+      store.set({ jobs: next });
+    }
+    void reorderJobs(order)
+      .then((jobs) => {
+        if (!jobs.length) return;
+        const updated = new Map(jobs.map((job) => [job.id, job]));
+        const latest = store.get().jobs.map((job) => updated.get(job.id) || job);
+        store.set({ jobs: latest });
+      })
+      .catch((error) => {
+        showToast("调整顺序失败：" + errorText(error));
+        void refreshJobs();
+      });
+    return;
+  }
   const row = (event.target as HTMLElement).closest<HTMLElement>(".pkg");
   const targetId = row?.dataset.id || "";
   const sourceId = dragArchiveId;
@@ -518,6 +726,42 @@ function handleDrop(event: DragEvent): void {
   const [moved] = inbox.splice(from, 1);
   inbox.splice(to, 0, moved);
   store.set({ inbox });
+}
+
+function downloadText(name: string, text: string, type = "application/json"): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+async function handleVaultImport(file: File): Promise<void> {
+  try {
+    const first = await importVault(file, false);
+    let result = first;
+    if (first.conflicts && first.conflicts.length) {
+      if (!window.confirm("有 " + first.conflicts.length + " 个同名条目密码不同，覆盖？")) {
+        const vault = await loadVault();
+        store.set({ vault });
+        showToast("导入完成：新增 " + first.imported + "，跳过 " + first.skipped);
+        return;
+      }
+      const retried = await importVault(file, true);
+      result = {
+        ...retried,
+        imported: first.imported + retried.imported,
+        skipped: Math.max(0, retried.skipped - first.imported)
+      };
+    }
+    const vault = await loadVault();
+    store.set({ vault });
+    showToast("导入完成：新增 " + result.imported + "，覆盖 " + result.overwritten +
+      "，跳过 " + result.skipped);
+  } catch (error) {
+    showToast("导入失败：" + errorText(error));
+  }
 }
 
 function handleClick(event: Event): void {
@@ -542,13 +786,13 @@ function handleClick(event: Event): void {
     case "select-all":
       break;
     case "add-files":
-      openPicker("file", "add");
+      openPicker("file", "archive");
       break;
     case "add-folder":
-      openPicker("folder", "add");
+      openPicker("folder", "scan");
       break;
     case "pick-dest":
-      openPicker("folder", "dest");
+      openPicker("folder", target.dataset.target === "compress" ? "dest-compress" : "dest-extract");
       break;
     case "picker-close":
       closePicker();
@@ -677,23 +921,17 @@ function handleClick(event: Event): void {
       break;
     }
     case "compress-add-files":
-      appEl.querySelector<HTMLInputElement>("#compress-picker")?.click();
+      openPicker("file", "compress-files");
       break;
-    case "compress-add-folder": {
-      const s = store.get();
-      store.set({ compress: { ...s.compress, sources: [...s.compress.sources, "/vol1/照片/新建文件夹"] } });
-      showToast("已添加文件夹（骨架演示）");
+    case "compress-add-folder":
+      openPicker("folder", "compress-folder");
       break;
-    }
     case "level": {
       const s = store.get();
       const level = Number(target.dataset.level || "5");
       store.set({ compress: { ...s.compress, level } });
       break;
     }
-    case "pick-dest":
-      showToast("目录选择器在后续票接入，可直接输入路径");
-      break;
     case "start-compress":
       void startCompress();
       break;
@@ -742,21 +980,50 @@ function handleClick(event: Event): void {
       }).catch((error) => showToast("删除失败：" + errorText(error)));
       break;
     }
+    case "vault-export":
+      if (!window.confirm("导出的 JSON 文件包含明文密码，可能被他人读取。继续导出？")) break;
+      void exportVault().then((data) => {
+        downloadText("easyzip-vault.json", JSON.stringify(data, null, 2));
+        showToast("已导出 " + data.entries.length + " 条（含明文密码）");
+      }).catch((error) => showToast("导出失败：" + errorText(error)));
+      break;
+    case "download-diagnostics":
+      void fetchDiagnostics().then((text) => {
+        downloadText("easyzip-diagnostics.json", text);
+        showToast("诊断信息已下载");
+      }).catch((error) => showToast("诊断失败：" + errorText(error)));
+      break;
     case "clear-finished": {
       void clearFinished().then((removed) => {
         const s = store.get();
         store.set({
-          jobs: s.jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.state))
+          jobs: s.jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.state)),
+          jobsCursor: null
         });
         showToast("已清理 " + removed + " 个已结束任务");
       }).catch((error) => showToast("清理失败：" + errorText(error)));
       break;
     }
+    case "clear-finished-all": {
+      if (!window.confirm("清空所有用户的已完成、失败与已取消任务记录？")) break;
+      void clearFinished("all").then((removed) => {
+        const s = store.get();
+        store.set({
+          jobs: s.jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.state)),
+          jobsCursor: null
+        });
+        showToast("已清理 " + removed + " 个已结束任务");
+      }).catch((error) => showToast("清理失败：" + errorText(error)));
+      break;
+    }
+    case "load-more-jobs":
+      void loadMoreJobs();
+      break;
     case "toggle-mock":
       void toggleMock();
       break;
     case "check-update":
-      showToast("当前已是最新骨架版；更新通道在 T17 接入");
+      showToast("热更新随 T15 接入；当前版本见关于");
       break;
     default:
       break;
@@ -789,18 +1056,10 @@ function handleChange(event: Event): void {
     store.set({ picker: { ...s.picker, selected } });
     return;
   }
-  if (input.id === "compress-picker") {
-    const files = Array.from(input.files || []);
+  if (input.id === "vault-import") {
+    const file = input.files?.[0];
     input.value = "";
-    if (!files.length) return;
-    const s = store.get();
-    store.set({
-      compress: {
-        ...s.compress,
-        sources: [...new Set([...s.compress.sources, ...files.map((file) => file.name)])]
-      }
-    });
-    showToast("已添加 " + files.length + " 个文件");
+    if (file) void handleVaultImport(file);
     return;
   }
   const field = input.dataset.field || "";
@@ -879,7 +1138,15 @@ function handleChange(event: Event): void {
     case "compress-format": {
       const format = input.value;
       const compress = { ...s.compress, format };
-      if (format !== "7z" && format !== "zip") compress.split = "0";
+      if (format !== "7z" && format !== "zip") {
+        compress.split = "0";
+        compress.password = "";
+        compress.password2 = "";
+      }
+      if (format !== "7z") {
+        compress.solid = false;
+        compress.dictionary = "";
+      }
       store.set({ compress });
       break;
     }
@@ -943,6 +1210,33 @@ function handleSubmit(event: Event): void {
     void refreshArchive(archiveId);
     return;
   }
+  if (formKind === "admin-update") {
+    const fileField = form.elements.namedItem("file");
+    const shaField = form.elements.namedItem("sha256");
+    const file = fileField instanceof HTMLInputElement ? fileField.files?.[0] : null;
+    const sha256 = shaField instanceof HTMLInputElement ? shaField.value.trim() : "";
+    if (!file) {
+      showToast("选择更新包");
+      return;
+    }
+    if (store.get().mock) {
+      showToast("Mock 模式下不执行热更新");
+      return;
+    }
+    if (!window.confirm("上传并立即切换到新版本？服务会短暂断开，随后自动刷新页面。")) return;
+    void uploadUpdate(file, sha256).then((result) => {
+      showToast(result.message || "更新已提交，服务正在重启");
+      window.setTimeout(() => window.location.reload(), 4000);
+    }).catch((error) => {
+      if (error instanceof ApiError) {
+        showToast("更新失败：" + error.message);
+        return;
+      }
+      showToast("服务正在重启，页面将自动刷新");
+      window.setTimeout(() => window.location.reload(), 6000);
+    });
+    return;
+  }
   if (formKind === "job-password") {
     const id = form.dataset.id || "";
     const field = form.elements.namedItem("password");
@@ -1000,7 +1294,9 @@ async function boot(): Promise<void> {
   appEl.addEventListener("dragstart", handleDragStart);
   appEl.addEventListener("dragover", handleDragOver);
   appEl.addEventListener("drop", handleDrop);
-  appEl.addEventListener("dragend", () => { dragArchiveId = ""; });
+  appEl.addEventListener("dragend", () => { dragArchiveId = ""; dragJobId = ""; });
+  window.setInterval(() => { void refreshJobs(); }, 1500);
+  void refreshJobs();
   window.addEventListener("hashchange", () => {
     const route = routeFromHash();
     if (route !== store.get().route) store.set({ route });

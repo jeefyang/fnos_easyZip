@@ -1,13 +1,27 @@
-import type { AppState, FsEntry } from "../types";
+import type { AppState, FsEntry, PickerPurpose } from "../types";
 import { esc, fmtBytes, icon } from "../ui";
 
-function pickerRow(entry: FsEntry, mode: "file" | "folder", selected: string[]): string {
+const archivePattern = /\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|br|001|z\d{2}|r\d{2}|part\d+\.(rar|7z|zip))$/i;
+
+function isArchiveFile(name: string): boolean {
+  return archivePattern.test(name);
+}
+
+function pickerRows(entries: FsEntry[], purpose: PickerPurpose): FsEntry[] {
+  const files = purpose === "archive"
+    ? entries.filter((entry) => entry.isDir || isArchiveFile(entry.name))
+    : entries;
+  return files;
+}
+
+function pickerRow(entry: FsEntry, mode: "file" | "folder", purpose: PickerPurpose, selected: string[]): string {
   if (entry.isDir) {
     return '<button class="picker-row dir" data-action="picker-dir" data-path="' + esc(entry.path) + '">' +
       icon("folder") + '<span class="picker-name">' + esc(entry.name) + "</span>" +
       icon("chevronDown", "rot") + "</button>";
   }
-  if (mode === "folder") {
+  const checkable = mode === "file" && (purpose === "archive" || purpose === "compress-files");
+  if (!checkable) {
     return '<div class="picker-row file muted">' + icon("file") +
       '<span class="picker-name">' + esc(entry.name) + "</span>" +
       '<span class="picker-size">' + fmtBytes(entry.size) + "</span></div>";
@@ -19,22 +33,50 @@ function pickerRow(entry: FsEntry, mode: "file" | "folder", selected: string[]):
     '<span class="picker-size">' + fmtBytes(entry.size) + "</span></label>";
 }
 
+function pickerTitle(purpose: PickerPurpose): string {
+  switch (purpose) {
+    case "archive": return "添加压缩包";
+    case "scan": return "扫描文件夹";
+    case "compress-files": return "添加文件";
+    case "compress-folder": return "选择文件夹";
+    case "dest-extract":
+    case "dest-compress": return "选择目录";
+  }
+}
+
+function pickerConfirmLabel(picker: AppState["picker"]): string {
+  switch (picker.purpose) {
+    case "archive":
+      return picker.selected.length ? "加入入箱（" + picker.selected.length + "）" : "加入入箱";
+    case "scan": return "扫描此目录";
+    case "compress-files":
+      return picker.selected.length ? "添加（" + picker.selected.length + "）" : "添加";
+    case "compress-folder": return "添加此文件夹";
+    case "dest-extract":
+    case "dest-compress": return "选择此目录";
+  }
+}
+
 export function renderPicker(s: AppState): string {
   const picker = s.picker;
   if (!picker.open) return "";
-  const title = picker.purpose === "dest" ? "选择目录" : picker.mode === "file" ? "添加压缩包" : "扫描文件夹";
+  const title = pickerTitle(picker.purpose);
+  const entries = pickerRows(picker.entries, picker.purpose);
   const rows = picker.loading
     ? '<div class="picker-state">' + icon("clock") + "<span>正在读取目录…</span></div>"
     : picker.error
       ? '<div class="picker-state error">' + icon("alert") + "<span>" + esc(picker.error) + "</span></div>"
-      : picker.entries.length
-        ? picker.entries.map((entry) => pickerRow(entry, picker.mode, picker.selected)).join("")
+      : entries.length
+        ? entries.map((entry) => pickerRow(entry, picker.mode, picker.purpose, picker.selected)).join("")
         : '<div class="picker-state">' + icon("info") + "<span>这个目录是空的</span></div>";
-  const confirmLabel = picker.purpose === "dest"
-    ? "选择此目录"
-    : picker.mode === "file"
-      ? (picker.selected.length ? "加入入箱（" + picker.selected.length + "）" : "加入入箱")
-      : "扫描此目录";
+  const confirmLabel = pickerConfirmLabel(picker);
+  const foot = picker.purpose === "dest-extract" || picker.purpose === "dest-compress" || picker.purpose === "compress-folder"
+    ? "当前目录：" + picker.path
+    : picker.purpose === "scan"
+      ? "扫描目录第一层，分卷包自动归组"
+      : picker.purpose === "compress-files"
+        ? "可勾选多个文件，稍后可继续追加"
+        : "选择多个压缩包一起加入";
   return '<div class="modal" role="dialog" aria-modal="true" aria-label="' + title + '">' +
     '<div class="modal-card picker-card">' +
     '<div class="modal-h"><b>' + title + "</b>" +
@@ -45,11 +87,7 @@ export function renderPicker(s: AppState): string {
     '<button class="btn small" data-action="picker-go">转到</button></div>' +
     '<div class="picker-list">' + rows + "</div>" +
     '<div class="modal-foot">' +
-    '<span class="muted">' + (picker.purpose === "dest"
-      ? "当前目录：" + picker.path
-      : picker.mode === "folder"
-        ? "扫描目录第一层，分卷包自动归组"
-        : "选择多个压缩包一起加入") + "</span>" +
+    '<span class="muted">' + esc(foot) + "</span>" +
     '<span class="grow"></span>' +
     '<button class="btn" data-action="picker-close">取消</button>' +
     '<button class="btn primary" data-action="picker-confirm">' + confirmLabel + "</button>" +

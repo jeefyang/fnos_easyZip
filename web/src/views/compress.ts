@@ -57,25 +57,27 @@ function formatCard(s: AppState): string {
     "</div></div>" +
     '<details class="advanced"><summary>高级</summary><div class="advanced-body">' +
     '<div class="opt-row compact"><div class="opt-copy"><b>固实压缩</b><small>7z 更省空间，随机读取更慢</small></div>' +
-    switchEl({ field: "compress-solid", checked: c.solid }) + "</div>" +
+    switchEl({ field: "compress-solid", checked: c.solid, disabled: c.format !== "7z" }) + "</div>" +
     '<div class="form-row tight"><label>字典大小</label><input type="text" data-field="compress-dict" value="' +
-    esc(c.dictionary) + '" placeholder="自动"></div></div></details>' +
+    esc(c.dictionary) + '" placeholder="自动"' + (c.format === "7z" ? "" : " disabled") + "></div></div></details>" +
     "</section>";
 }
 
 function securityCard(s: AppState): string {
   const c = s.compress;
-  const splitAllowed = c.format === "7z" || c.format === "zip";
+  const cryptoAllowed = c.format === "7z" || c.format === "zip";
+  const splitAllowed = cryptoAllowed;
   const mismatch = c.password && c.password2 && c.password !== c.password2;
   const splitOptions = splits.map((split) => '<option value="' + split.value + '"' +
     (c.split === split.value ? " selected" : "") + ">" + split.label + "</option>").join("");
   return '<section class="card form-card">' +
     '<div class="form-h"><h3>加密与分卷</h3><span class="badge soft">可选</span></div>' +
     '<div class="form-row"><label>密码</label><input type="password" data-field="compress-password" value="' +
-    esc(c.password) + '" placeholder="留空不加密"></div>' +
+    esc(c.password) + '" placeholder="留空不加密"' + (cryptoAllowed ? "" : " disabled") + "></div>" +
     '<div class="form-row"><label>确认密码</label><input type="password" data-field="compress-password2" value="' +
-    esc(c.password2) + '" placeholder="再输一次">' +
+    esc(c.password2) + '" placeholder="再输一次"' + (cryptoAllowed ? "" : " disabled") + ">" +
     (mismatch ? '<span class="field-error">两次密码不一致</span>' : "") + "</div>" +
+    (cryptoAllowed ? "" : '<p class="field-hint">只有 7z 与 zip 支持密码与分卷</p>') +
     '<div class="form-row"><label>文件名加密</label><div class="opt-row compact no-border">' +
     '<div class="opt-copy"><small>首版仅支持加密数据，文件名保持可读</small></div>' +
     switchEl({ checked: false, disabled: true, title: "首版不可用" }) + "</div></div>" +
@@ -91,7 +93,7 @@ function outputCard(s: AppState): string {
     '<div class="form-h"><h3>输出</h3></div>' +
     '<div class="form-row"><label>保存到</label><div class="path-field">' +
     '<input type="text" data-field="compress-dest" value="' + esc(c.dest) + '">' +
-    '<button class="btn small" data-action="pick-dest">选择</button></div></div>' +
+    '<button class="btn small" data-action="pick-dest" data-target="compress">选择</button></div></div>' +
     '<div class="opt-row"><div class="opt-copy"><b>完成后测试</b><small>压缩后跑一次 CRC / 引擎校验</small></div>' +
     switchEl({ field: "compress-test", checked: c.testAfter }) + "</div>" +
     '<div class="opt-row disabled-row"><div class="opt-copy"><b>成功后删除源文件</b><small>首版不做，避免误删</small></div>' +
@@ -101,7 +103,7 @@ function outputCard(s: AppState): string {
 
 export function renderCompress(s: AppState): string {
   const c = s.compress;
-  const canStart = c.sources.length > 0 && c.name.trim().length > 0;
+  const canStart = c.sources.length > 0 && (c.separate || c.name.trim().length > 0) && c.dest.trim().length > 0;
   return '<div class="page">' + pageHead() +
     '<div class="compress-layout">' + sourcesCard(s) +
     '<div class="form-stack">' + formatCard(s) + securityCard(s) + outputCard(s) +

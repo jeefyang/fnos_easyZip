@@ -206,7 +206,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
       esc(encodingLabel(value)) + "</option>").join("");
   const destInput = s.extract.destMode === "custom"
     ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">' +
-      '<button class="btn small" data-action="pick-dest">选择…</button>'
+      '<button class="btn small" data-action="pick-dest" data-target="extract">选择…</button>'
     : '<span class="hint">单根包自动落到包旁，非单根落到 &lt;包名&gt;/</span>';
   return '<section class="card options">' +
     '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +

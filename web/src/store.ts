@@ -46,6 +46,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     previewLoading: false,
     fileSelection: allFileIds(current),
     queueFilter: "all",
+    jobsCursor: null,
     detailJobId: null,
     revealedVaultIds: [],
     toast: null,
@@ -56,8 +57,8 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
       tryVault: true
     },
     compress: {
-      sources: ["/vol1/照片/2026 旅行", "/vol1/文档/行程.txt"],
-      name: "旅行照片",
+      sources: mock ? ["/vol1/照片/2026 旅行", "/vol1/文档/行程.txt"] : [],
+      name: mock ? "旅行照片" : "",
       format: "7z",
       level: 5,
       password: "",
@@ -72,7 +73,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     picker: {
       open: false,
       mode: "file",
-      purpose: "add",
+      purpose: "archive",
       path: "",
       entries: [],
       loading: false,
