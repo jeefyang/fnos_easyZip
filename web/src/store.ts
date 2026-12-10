@@ -38,6 +38,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     prefs: { ...boot.prefs, theme },
     route: routeFromHash(),
     mock,
+    updateStatus: null,
     selectedIds,
     currentId: current?.id ?? "",
     scope: "all",

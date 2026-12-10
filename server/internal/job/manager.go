@@ -248,6 +248,38 @@ func (m *Manager) WaitRunning(ctx context.Context) error {
 	return err
 }
 
+// HoldDispatch 等待 running 清空并保持暂停派发，直到 ReleaseDispatch。
+// 热更在 Install 前调用，避免等待结束到 exec 之间又有 queued 任务被启动。
+func (m *Manager) HoldDispatch(ctx context.Context) error {
+	m.mu.Lock()
+	m.waiting = true
+	if len(m.running) == 0 {
+		m.mu.Unlock()
+		return nil
+	}
+	ch := m.idleCh
+	m.mu.Unlock()
+
+	var err error
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if err != nil {
+		m.ReleaseDispatch()
+	}
+	return err
+}
+
+// ReleaseDispatch 恢复派发；热更安装失败或本平台不支持 exec 时调用。
+func (m *Manager) ReleaseDispatch() {
+	m.mu.Lock()
+	m.waiting = false
+	m.wakeLocked()
+	m.mu.Unlock()
+}
+
 // Concurrency 返回当前全局并发数。
 func (m *Manager) Concurrency() int {
 	m.mu.Lock()
