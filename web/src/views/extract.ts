@@ -3,12 +3,17 @@ import { ENCODINGS, PREVIEW_MAX_BYTES } from "../types";
 import { currentArchive } from "../store";
 import { findNode, fileSizeLabel } from "../archive";
 import {
-  encodingLabel, esc, fmtBytes, formatClass, formatLabel, icon, switchEl
+  encodingLabel, esc, fmtBytes, fmtWhen, formatClass, formatLabel, icon, jobStateMeta, switchEl
 } from "../ui";
 
-function pageHead(): string {
+function pageHead(withActions = false): string {
+  const right = withActions
+    ? '<div class="pagehead-actions pagehead-extract">' +
+      '<button class="btn small" data-action="add-folder">' + icon("folder") + "扫描文件夹</button>" +
+      '<button class="btn small primary" data-action="add-files">' + icon("plus") + "打开压缩包</button></div>"
+    : '<div class="pagehead-note">智能解压 · 分卷归并 · 密码库</div>';
   return '<div class="pagehead"><div><h1>解压</h1><p>把包放进箱子，按当前包或整批解压</p></div>' +
-    '<div class="pagehead-note">智能解压 · 分卷归并 · 密码库</div></div>';
+    right + "</div>";
 }
 
 function emptyView(): string {
@@ -30,17 +35,21 @@ function inboxPanel(s: AppState): string {
   const someSelected = s.selectedIds.length > 0 && !allSelected;
   const total = s.inbox.reduce((sum, archive) => sum + archive.sizeBytes, 0);
   return '<section class="card inbox">' +
-    '<div class="card-h"><div><b>入箱</b> <span class="muted">' + s.inbox.length + " 个包</span></div>" +
+    '<div class="card-h"><div><b>入箱</b> <span class="muted">' + s.inbox.length + " 个包 · " +
+    fmtBytes(total) + "</span></div>" +
     '<span class="grow"></span>' +
+    '<span class="inbox-hint desktop-only">拖拽可排序</span>' +
     '<label class="checkline"><input type="checkbox" data-action="select-all"' +
     (allSelected ? " checked" : "") + (someSelected ? ' data-indeterminate="1"' : "") + "> 全选</label>" +
     "</div>" +
     '<div class="inbox-tools">' +
-    '<button class="btn small" data-action="add-files">' + icon("plus") + "添加</button>" +
+    '<button class="btn small mobile-only" data-action="add-files">' + icon("plus") + "打开压缩包</button>" +
+    '<button class="btn small mobile-only" data-action="add-folder">' + icon("folder") + "扫描目录</button>" +
+    '<button class="btn small desktop-only" data-action="add-files">' + icon("plus") + "添加</button>" +
+    '<span class="grow"></span>' +
     '<button class="btn small ghost" data-action="clear-inbox">' + icon("trash") + "清空</button>" +
     "</div>" +
     '<div class="pkg-list">' + s.inbox.map((archive) => packageRow(s, archive)).join("") + "</div>" +
-    '<div class="inbox-foot"><span>总容量</span><b>' + fmtBytes(total) + "</b></div>" +
     "</section>";
 }
 
@@ -210,7 +219,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     : '<span class="hint">单根包自动落到包旁，非单根落到 &lt;包名&gt;/</span>';
   return '<section class="card options">' +
     '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +
-    '<div class="scope-row"><span class="label">作用域</span><div class="segmented">' +
+    '<div class="scope-row"><span class="label">作用范围</span><div class="segmented">' +
     '<button class="seg' + (s.scope === "current" ? " on" : "") + '" data-action="scope" data-scope="current">当前包</button>' +
     '<button class="seg' + (s.scope === "all" ? " on" : "") + '" data-action="scope" data-scope="all">全部 ' + batch.length + " 个</button>" +
     "</div></div>" +
@@ -223,25 +232,45 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     switchEl({ field: "smart", checked: smartChecked, mixed: smartMixed }) + "</div>" +
     '<div class="opt-row"><div class="opt-copy"><b>同名冲突</b><small>不覆盖、不合并、不弹窗</small></div>' +
     '<span class="fixed-value">自动加序号 X (2)</span></div>' +
+    '<div class="opt-row password-opt"><div class="opt-copy"><b>统一密码</b><small>可选；先试这个，失败再走密码库</small></div>' +
+    '<div class="password-field"><input type="password" data-field="password" value="' + esc(s.extract.password) +
+    '" placeholder="可选，先试这个密码" autocomplete="off">' +
+    '<div class="vault-toggle">' + switchEl({ field: "try-vault", checked: s.extract.tryVault }) +
+    "<span>密码库自动尝试</span></div></div></div>" +
     '<div class="opt-row"><div class="opt-copy"><b>文件名编码</b><small>中文乱码时手动指定</small></div>' +
     '<select class="select small-select" data-field="encoding">' + encodingOptions + "</select></div>" +
     '<div class="opt-row"><div class="opt-copy"><b>成功后删除源包</b><small>整组源文件一起删除</small></div>' +
     switchEl({ field: "delete", checked: deleteChecked, mixed: deleteMixed }) + "</div>" +
     "</div>" +
-    '<div class="password-row"><div class="field"><label>本批统一密码</label>' +
-    '<input type="password" data-field="password" value="' + esc(s.extract.password) + '" placeholder="可选，先试这个密码">' +
-    "</div>" +
-    '<div class="opt-row compact"><div class="opt-copy"><b>自动尝试密码库</b><small>统一密码失败后按绑定 → 最近命中 → 库序</small></div>' +
-    switchEl({ field: "try-vault", checked: s.extract.tryVault }) + "</div></div>" +
     "</section>";
+}
+
+function recentCard(s: AppState): string {
+  const job = s.jobs[0];
+  if (!job) return "";
+  const meta = jobStateMeta(job.state);
+  const detail = job.progress
+    ? job.progress.percent + "% · " + fmtBytes(job.progress.bytesDone) + " / " + fmtBytes(job.progress.bytesTotal)
+    : (job.dest || job.source[0] || "");
+  return '<section class="card recent">' +
+    '<div class="card-h"><b>最近</b><span class="grow"></span>' +
+    '<button class="btn small ghost" data-action="nav" data-route="queue">全部</button></div>' +
+    '<div class="recent-row">' +
+    '<span class="job-icon ' + job.kind + '">' + icon(job.kind === "extract" ? "archive" : "compress") + "</span>" +
+    '<div class="recent-main"><div class="recent-name">' + esc(job.name) + "</div>" +
+    '<div class="recent-meta">' + fmtWhen(job.createdAt) + (detail ? " · " + esc(detail) : "") + "</div></div>" +
+    '<span class="job-state ' + meta.cls + '">' + meta.label + "</span>" +
+    "</div></section>";
 }
 
 function startBar(s: AppState, current: ArchiveItem | undefined): string {
   const batch = scopeBatch(s, current);
+  const total = batch.reduce((sum, archive) => sum + archive.sizeBytes, 0);
   const destText = s.extract.destMode === "here" ? "各包所在目录" : (s.extract.dest || "指定目录");
   return '<div class="startbar">' +
-    '<div class="start-summary"><b>' + (batch.length ? "待解压 " + batch.length + " 个" : "先勾选要解压的包") + "</b>" +
-    "<span>并发 " + s.concurrency + " · " + esc(destText) + "</span></div>" +
+    '<div class="start-summary"><b>' +
+    (batch.length ? batch.length + " 个包待解压" : "先勾选要解压的包") + "</b>" +
+    "<span>共 " + fmtBytes(total) + " · 并发 " + s.concurrency + " · 落点：" + esc(destText) + "</span></div>" +
     '<span class="grow"></span>' +
     '<button class="btn primary lg" data-action="start-extract"' + (batch.length ? "" : " disabled") + ">" +
     icon("play") + "开始解压" + (batch.length ? "（" + batch.length + "）" : "") + "</button></div>";
@@ -252,12 +281,12 @@ function workPanel(s: AppState, current: ArchiveItem | undefined): string {
     return '<div class="work"><section class="empty compact"><h2>选择一个包</h2><p>从左侧入箱里选一个压缩包。</p></section></div>';
   }
   return '<div class="work">' + packageHead(current) + filesCard(s, current) +
-    optionsCard(s, current) + startBar(s, current) + "</div>";
+    optionsCard(s, current) + recentCard(s) + startBar(s, current) + "</div>";
 }
 
 export function renderExtract(s: AppState): string {
   if (!s.inbox.length) return '<div class="page">' + emptyView() + "</div>";
   const current = currentArchive(s);
-  return '<div class="page">' + pageHead() +
+  return '<div class="page">' + pageHead(true) +
     '<div class="extract-layout">' + inboxPanel(s) + workPanel(s, current) + "</div></div>";
 }
