@@ -55,7 +55,7 @@ function detailsBlock(job: Job): string {
     '<div><span>尝试</span><b>' + job.attempts + " 次</b></div>" +
     '<div><span>结束</span><b>' + fmtWhen(job.endedAt) + "</b></div>" +
     "</div>" +
-    (job.volumes ? '<div class="detail-line">卷组 ' + job.volumes.first + "/" + job.volumes.total +
+    (job.volumes && job.volumes.isVolume ? '<div class="detail-line">卷组 ' + job.volumes.first + "/" + job.volumes.total +
       (job.volumes.missing.length ? " · 缺 " + job.volumes.missing.join(", ") + " 卷" : " · 分卷齐全") + "</div>" : "") +
     (job.log && job.log.length ? '<pre class="job-log">' + esc(job.log.join("\n")) + "</pre>" : "") +
     "</div>";
@@ -66,11 +66,13 @@ function jobCard(s: AppState, job: Job): string {
   const open = s.detailJobId === job.id;
   const active = ["queued", "running", "waiting_password", "cancelling"].includes(job.state);
   const canRetry = job.state === "failed" || job.state === "cancelled";
-  const volume = job.volumes
+  const volume = job.volumes && job.volumes.isVolume
     ? '<span class="badge soft">卷组 ' + job.volumes.first + "/" + job.volumes.total + "</span>"
     : "";
   const reorderable = job.state === "queued" || job.state === "waiting_password";
   const canRemedy = job.kind === "extract" && job.state === "done" && Boolean(job.dest);
+  const canRetryDelete = job.kind === "extract" && job.state === "done" &&
+    job.warnings.some((warning) => warning.code.startsWith("SOURCE_DELETE_"));
   return '<article class="job-card' + (reorderable ? " reorderable" : "") + '" data-job-id="' + esc(job.id) + '"' +
     (reorderable ? ' data-reorder="1"' : "") + ">" +
     '<div class="job-icon ' + job.kind + (reorderable ? " drag-handle" : "") + '"' +
@@ -96,6 +98,8 @@ function jobCard(s: AppState, job: Job): string {
     (job.state === "cancelling" ? '<button class="btn small ghost" disabled>取消中</button>' : "") +
     (canRetry ? '<button class="btn small" data-action="retry-job" data-id="' + esc(job.id) + '">' +
       icon("retry") + "重试</button>" : "") +
+    (canRetryDelete ? '<button class="btn small ghost" data-action="retry-delete" data-id="' + esc(job.id) +
+      '">' + icon("trash") + "重试删除</button>" : "") +
     (canRemedy ? '<button class="btn small ghost" data-action="encoding-remedy" data-id="' + esc(job.id) +
       '">' + icon("refresh") + "修复文件名</button>" : "") +
     '<button class="btn small ghost" data-action="toggle-details" data-id="' + esc(job.id) + '">' +

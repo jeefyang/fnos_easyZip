@@ -39,6 +39,7 @@ type Extractor interface {
 	SnapshotGroup(g *extract.Group) error
 	ResolveBase(ctx context.Context, uid int, dest, first string) (string, error)
 	Extract(ctx context.Context, req extract.Request) (extract.Result, error)
+	DeleteSource(ctx context.Context, uid int, group extract.Group) ([]string, []extract.Warning, error)
 }
 
 // PasswordTrier 是试库需要的最小接口，*password.Service 直接满足。
@@ -117,6 +118,7 @@ type Manager struct {
 	running  map[string]context.CancelFunc
 	probing  map[string]context.CancelFunc
 	retrying map[string]bool
+	deleting map[string]bool
 	stalled  map[string]bool
 
 	ctx      context.Context
@@ -157,6 +159,7 @@ func NewManager(st *store.Store, access PathChecker, svc Extractor, concurrency 
 		running:      make(map[string]context.CancelFunc),
 		probing:      make(map[string]context.CancelFunc),
 		retrying:     make(map[string]bool),
+		deleting:     make(map[string]bool),
 		stalled:      make(map[string]bool),
 		wake:         make(chan struct{}, 1),
 		idleCh:       closedChan(),
@@ -561,6 +564,17 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 		}
 	}
 
+	// 删源权限提前提示（SPEC §6.9）：入队时就能查 deletable，缺权限只提示不阻止。
+	deleteDenied := make(map[int]bool)
+	for i := range candidates {
+		if !candidates[i].opts.deleteSource {
+			continue
+		}
+		if _, err := m.access.Check(ctx, uid, authz.OpDelete, candidates[i].group.Members...); err != nil {
+			deleteDenied[i] = true
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ensureLoadedLocked(uid); err != nil {
@@ -568,12 +582,20 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 	}
 	now := m.now().UTC()
 	var added []string
-	for _, c := range candidates {
+	for ci := range candidates {
+		c := candidates[ci]
 		if m.findActiveLocked(uid, c.group.First) != "" {
 			out.Rejected = append(out.Rejected, Rejected{Path: c.path, Code: string(apperr.CodeDuplicateJob), Message: "已在队列"})
 			continue
 		}
 		order := m.nextOrderLocked(uid)
+		warnings := []Warning{}
+		if deleteDenied[ci] {
+			warnings = append(warnings, Warning{
+				Code:    extract.WarningSourceDeleteDenied,
+				Message: "无删除权限，本次不会删除源",
+			})
+		}
 		j := &Job{
 			ID:           m.idgen(now),
 			OwnerUID:     uid,
@@ -582,7 +604,7 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 			Name:         c.group.PackageName,
 			Source:       append([]string(nil), c.group.Members...),
 			Order:        order,
-			Warnings:     []Warning{},
+			Warnings:     warnings,
 			Volumes:      volumesOf(c.group),
 			CreatedAt:    now,
 			Group:        &c.group,

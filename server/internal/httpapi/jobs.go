@@ -125,6 +125,20 @@ func (s *Server) handleJobRetry(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: j})
 }
 
+// handleJobDeleteSource 重试删除已完成解压任务的源文件（SPEC §6.9 / §14.5）。
+func (s *Server) handleJobDeleteSource(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.jobsReady(w, r)
+	if !ok {
+		return
+	}
+	j, err := s.Jobs.RetryDeleteSource(r.Context(), id.UID, r.PathValue("id"), id.IsAdmin)
+	if err != nil {
+		FailApp(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: j})
+}
+
 func (s *Server) handleJobsReorder(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.jobsReady(w, r)
 	if !ok {

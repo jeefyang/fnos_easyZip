@@ -7,7 +7,7 @@ import {
   addVaultEntry, ApiError, applyEncodingFix, bootstrap as bootstrapApi, cancelJob, clearFinished,
   createCompressJob, createExtractJobs, deleteVaultEntry, exportVault, fetchDiagnostics,
   fetchEncodingPlan, fetchUpdateStatus, importVault, listDir, listJobs, loadEntries, loadPreview,
-  loadVault, rememberEncoding, reorderJobs, retryJob, rollbackUpdate, saveConcurrency, savePrefs,
+  loadVault, rememberEncoding, reorderJobs, retryDeleteSource, retryJob, rollbackUpdate, saveConcurrency, savePrefs,
   scanFolder, setMockMode, submitJobPassword, uploadUpdate
 } from "./api";
 import { allFileIds, findNode } from "./archive";
@@ -1031,6 +1031,12 @@ function handleClick(event: Event): void {
     }
     case "retry-job":
       void retryJob(id).then(updateJob).catch((error) => showToast("重试失败：" + errorText(error)));
+      break;
+    case "retry-delete":
+      void retryDeleteSource(id).then((job) => {
+        updateJob(job);
+        if (job?.deleted?.length) showToast("已重试删除源文件");
+      }).catch((error) => showToast("重试删除失败：" + errorText(error)));
       break;
     case "encoding-remedy": {
       const job = store.get().jobs.find((item) => item.id === id);

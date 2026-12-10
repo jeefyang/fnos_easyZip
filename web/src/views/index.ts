@@ -43,7 +43,9 @@ function appbar(s: AppState): string {
     '<span class="grow"></span>' +
     '<button class="mode-chip ' + (s.mock ? "mock" : "live") + '" data-action="toggle-mock" title="切换 Mock / 真实 API">' +
     '<span class="mode-dot"></span>' + (s.mock ? "Mock" : "Live") + "</button>" +
-    '<span class="version-chip">v' + esc(s.context.version.app) + "</span>" +
+    '<span class="version-chip' + (s.versionMismatch ? " mismatch" : "") + '"' +
+    (s.versionMismatch ? ' title="后端已更新，前端未同步；刷新页面或更新前端包"' : "") + ">v" +
+    esc(s.context.version.app) + (s.versionMismatch ? " · 前端未同步" : "") + "</span>" +
     "</header>";
 }
 

@@ -123,7 +123,7 @@ export interface Job {
   volumes?: JobVolumeState | null;
   passwordTried: number;
   passwordConflict?: boolean;
-  deleted: string[];
+  deleted?: string[];
   createdAt: string;
   startedAt?: string | null;
   endedAt?: string | null;
@@ -318,6 +318,7 @@ export interface EncodingPrompt {
 export interface AppState extends Bootstrap {
   route: Route;
   mock: boolean;
+  versionMismatch: boolean;
   updateStatus: UpdateStatus | null;
   selectedIds: string[];
   currentId: string;

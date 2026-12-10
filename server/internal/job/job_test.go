@@ -23,6 +23,7 @@ type fakeExtractor struct {
 	groups   map[string]extract.Group
 	failures map[string]error
 	extract  func(context.Context, extract.Request) (extract.Result, error)
+	deleteFn func(context.Context, int, extract.Group) ([]string, []extract.Warning, error)
 }
 
 func (f *fakeExtractor) Analyze(_ context.Context, _ int, source string) (extract.Group, error) {
@@ -60,6 +61,13 @@ func (f *fakeExtractor) Extract(ctx context.Context, req extract.Request) (extra
 		return f.extract(ctx, req)
 	}
 	return extract.Result{JobID: req.JobID, Target: filepath.Join(req.DestDir, "out"), Files: 1}, nil
+}
+
+func (f *fakeExtractor) DeleteSource(ctx context.Context, uid int, group extract.Group) ([]string, []extract.Warning, error) {
+	if f.deleteFn != nil {
+		return f.deleteFn(ctx, uid, group)
+	}
+	return nil, nil, nil
 }
 
 func testGroup(first string, members ...string) extract.Group {
@@ -181,6 +189,9 @@ func TestSubmitGroupsAndDeduplicates(t *testing.T) {
 	}
 	if len(j.Source) != 2 || j.Volumes == nil || !j.Volumes.IsVolume {
 		t.Fatalf("source/volumes = %+v %+v", j.Source, j.Volumes)
+	}
+	if j.Volumes.First != 1 || j.Volumes.Total != 2 || len(j.Volumes.Missing) != 0 {
+		t.Fatalf("volumes numbers = %+v", j.Volumes)
 	}
 }
 

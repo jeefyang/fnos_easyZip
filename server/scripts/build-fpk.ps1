@@ -52,10 +52,15 @@ $web = Join-Path $repo "web"
 $webDist = Join-Path $web "dist"
 if (-not $SkipWebBuild) {
   Push-Location $web
+  # 与后端 -X main.version 使用同一版本号，供前端比对「后端已更新，前端未同步」。
+  $env:EASYZIP_WEB_VERSION = $Version
   try {
     & pnpm build
     if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
-  } finally { Pop-Location }
+  } finally {
+    Remove-Item Env:EASYZIP_WEB_VERSION -ErrorAction SilentlyContinue
+    Pop-Location
+  }
 }
 if (-not (Test-Path (Join-Path $webDist "index.html"))) { throw "web/dist/index.html 不存在，先构建前端" }
 

@@ -154,6 +154,9 @@ func (s *Service) Extract(ctx context.Context, req Request) (Result, error) {
 		}
 		if rmErr := os.RemoveAll(temp); rmErr != nil {
 			slog.Warn("清理解压临时目录失败", "temp", temp, "err", rmErr)
+		} else {
+			// SPEC §14.2：失败或取消要记录被清理的临时目录路径，诊断日志可追溯。
+			slog.Info("已清理解压临时目录", "temp", temp)
 		}
 	}()
 

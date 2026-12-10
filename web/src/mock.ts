@@ -306,6 +306,15 @@ export function mockRetryJob(id: string): Job | null {
   return clone(job);
 }
 
+export function mockRetryDeleteSource(id: string): Job | null {
+  const job = db.jobs.find((item) => item.id === id);
+  if (!job) return null;
+  job.warnings = job.warnings.filter((warning) => !warning.code.startsWith("SOURCE_DELETE_"));
+  job.deleted = [...job.source];
+  job.log?.push("已重试删除源文件");
+  return clone(job);
+}
+
 export function mockClearFinished(): number {
   const before = db.jobs.length;
   db.jobs = db.jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.state));
