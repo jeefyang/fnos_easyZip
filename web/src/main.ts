@@ -1242,6 +1242,7 @@ function handleChange(event: Event): void {
       break;
     case "try-vault":
       store.set({ extract: { ...s.extract, tryVault: input.checked } });
+      persistPrefs({ tryVault: input.checked });
       break;
     case "concurrency":
       setConcurrency(Number(input.value));

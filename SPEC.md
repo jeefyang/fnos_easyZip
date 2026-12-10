@@ -267,7 +267,7 @@ R2 失败不丢作业：补密码后从 R1 重新开始，jobId 与队列位置�
 3. 本用户最近命中的条目，lastHitAt 倒序，最多 20 条（#14⑨）；
 4. 密码库其余条目，按库内顺序（#14⑨）。
 
-是否启用 2–4 由「自动试库」开关决定，默认开、设置里可关且记住（#14⑨）。
+是否启用 2–4 由解压页的「密码库自动尝试」开关决定，默认开、关闭后记住（`/api/prefs` 的 `tryVault`）（#14⑨）。
 
 验证候选的两级做法：
 
@@ -571,7 +571,7 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | GET | /api/archives/preview | path、entryId、password?、maxBytes | 单条目内容预览，超限截断并标记 | （#3①③） |
 | GET | /api/fs/list | path | 目录浏览，供应用内选目录 | （#19②） |
 | GET | /api/fs/scan | path | 只扫第一层压缩包并归组，返回包与卷组快照 | （#8）（#2②） |
-| GET / PUT | /api/prefs | － / {smartExtract, deleteAfter, theme, defaultDir, encoding} | 记住的开关与外观；并发不在这里 | （#6⑥）（#19④） |
+| GET / PUT | /api/prefs | － / {smartExtract, deleteAfter, tryVault, theme, defaultDir, encoding} | 记住的开关与外观；并发不在这里 | （#6⑥）（#14⑨）（#19④） |
 | PUT | /api/admin/concurrency | {n:1..4} | 改全局并发；仅管理员 | （#10 Q3） |
 | GET | /api/context | － | 当前 uid、isAdmin、授权目录、版本，供设置页与权限显隐 | （#5）（#17） |
 | GET | /api/diagnostics | － | 诊断包下载，含不脱敏日志 | （#14⑤）（#11） |

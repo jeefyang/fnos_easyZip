@@ -58,7 +58,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
       destMode: "here",
       dest: boot.prefs.defaultDir,
       password: "",
-      tryVault: true
+      tryVault: boot.prefs.tryVault ?? true
     },
     compress: {
       sources: mock ? ["/vol1/照片/2026 旅行", "/vol1/文档/行程.txt"] : [],

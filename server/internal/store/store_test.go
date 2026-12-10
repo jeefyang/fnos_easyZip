@@ -114,6 +114,7 @@ func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 	want := Prefs{
 		SmartExtract: false,
 		DeleteAfter:  true,
+		TryVault:     false,
 		Theme:        ThemeDark,
 		DefaultDir:   "/data/downloads",
 		Encoding:     "gbk",
@@ -161,7 +162,7 @@ func TestPrefsPartialDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPrefs: %v", err)
 	}
-	want := Prefs{SmartExtract: false, DeleteAfter: false, Theme: ThemeDark, DefaultDir: "", Encoding: EncodingAuto}
+	want := Prefs{SmartExtract: false, DeleteAfter: false, TryVault: true, Theme: ThemeDark, DefaultDir: "", Encoding: EncodingAuto}
 	if got != want {
 		t.Fatalf("partial prefs = %+v, want %+v", got, want)
 	}

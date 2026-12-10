@@ -15,6 +15,7 @@ import (
 type prefsPatch struct {
 	SmartExtract *bool   `json:"smartExtract"`
 	DeleteAfter  *bool   `json:"deleteAfter"`
+	TryVault     *bool   `json:"tryVault"`
 	Theme        *string `json:"theme"`
 	DefaultDir   *string `json:"defaultDir"`
 	Encoding     *string `json:"encoding"`
@@ -86,6 +87,9 @@ func (s *Server) handlePrefsPut(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.DeleteAfter != nil {
 			p.DeleteAfter = *patch.DeleteAfter
+		}
+		if patch.TryVault != nil {
+			p.TryVault = *patch.TryVault
 		}
 		if patch.Theme != nil {
 			p.Theme = *patch.Theme

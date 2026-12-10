@@ -169,6 +169,7 @@ export interface VaultExport {
 export interface Prefs {
   smartExtract: boolean;
   deleteAfter: boolean;
+  tryVault: boolean;
   theme: Theme;
   defaultDir: string;
   encoding: Encoding;
