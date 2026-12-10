@@ -87,6 +87,16 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
       message: "",
       password: "",
       save: false
+    },
+    encodingPrompt: {
+      open: false,
+      jobId: "",
+      jobName: "",
+      encoding: "",
+      loading: false,
+      applying: false,
+      error: "",
+      plan: null
     }
   };
 }

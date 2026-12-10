@@ -4,10 +4,10 @@ import type {
   ScanPackage, Theme
 } from "./types";
 import {
-  addVaultEntry, ApiError, bootstrap as bootstrapApi, cancelJob, clearFinished,
+  addVaultEntry, ApiError, applyEncodingFix, bootstrap as bootstrapApi, cancelJob, clearFinished,
   createCompressJob, createExtractJobs, deleteVaultEntry, exportVault, fetchDiagnostics,
-  fetchUpdateStatus, importVault, listDir, listJobs, loadEntries, loadPreview, loadVault,
-  rememberEncoding, reorderJobs, retryJob, rollbackUpdate, saveConcurrency, savePrefs,
+  fetchEncodingPlan, fetchUpdateStatus, importVault, listDir, listJobs, loadEntries, loadPreview,
+  loadVault, rememberEncoding, reorderJobs, retryJob, rollbackUpdate, saveConcurrency, savePrefs,
   scanFolder, setMockMode, submitJobPassword, uploadUpdate
 } from "./api";
 import { allFileIds, findNode } from "./archive";
@@ -681,6 +681,38 @@ async function refreshUpdateStatus(): Promise<void> {
   }
 }
 
+async function loadEncodingPlan(jobId: string, encoding: string): Promise<void> {
+  const prompt = store.get().encodingPrompt;
+  if (!prompt.open || prompt.jobId !== jobId) return;
+  store.set({ encodingPrompt: { ...prompt, encoding, loading: true, error: "", plan: null } });
+  try {
+    const plan = await fetchEncodingPlan(jobId, encoding);
+    const cur = store.get().encodingPrompt;
+    if (cur.jobId !== jobId) return;
+    store.set({ encodingPrompt: { ...cur, loading: false, plan } });
+  } catch (error) {
+    const cur = store.get().encodingPrompt;
+    store.set({ encodingPrompt: { ...cur, loading: false, error: errorText(error), plan: null } });
+  }
+}
+
+async function submitEncodingRemedy(): Promise<void> {
+  const prompt = store.get().encodingPrompt;
+  if (!prompt.open || !prompt.plan?.allowed || prompt.applying) return;
+  store.set({ encodingPrompt: { ...prompt, applying: true, error: "" } });
+  try {
+    const result = await applyEncodingFix(prompt.jobId, prompt.encoding);
+    const cur = store.get().encodingPrompt;
+    store.set({ encodingPrompt: { ...cur, open: false, applying: false, plan: null } });
+    showToast("已重命名 " + (result.applied ?? 0) + " 个条目" +
+      (result.failed ? "，" + result.failed + " 个失败" : ""));
+    void refreshJobs();
+  } catch (error) {
+    const cur = store.get().encodingPrompt;
+    store.set({ encodingPrompt: { ...cur, applying: false, error: errorText(error) } });
+  }
+}
+
 async function loadMoreJobs(): Promise<void> {
   const cursor = store.get().jobsCursor;
   if (!cursor) return;
@@ -1000,6 +1032,23 @@ function handleClick(event: Event): void {
     case "retry-job":
       void retryJob(id).then(updateJob).catch((error) => showToast("重试失败：" + errorText(error)));
       break;
+    case "encoding-remedy": {
+      const job = store.get().jobs.find((item) => item.id === id);
+      if (!job) break;
+      store.set({
+        encodingPrompt: {
+          open: true, jobId: job.id, jobName: job.name, encoding: "",
+          loading: true, applying: false, error: "", plan: null
+        }
+      });
+      void loadEncodingPlan(job.id, "");
+      break;
+    }
+    case "encoding-remedy-close":
+      store.set({
+        encodingPrompt: { ...store.get().encodingPrompt, open: false, plan: null, error: "" }
+      });
+      break;
     case "toggle-details": {
       const s = store.get();
       store.set({ detailJobId: s.detailJobId === id ? null : id });
@@ -1129,6 +1178,13 @@ function handleChange(event: Event): void {
     return;
   }
   const field = input.dataset.field || "";
+  if (field === "remedy-encoding") {
+    const prompt = store.get().encodingPrompt;
+    if (!prompt.open) return;
+    store.set({ encodingPrompt: { ...prompt, encoding: input.value } });
+    void loadEncodingPlan(prompt.jobId, input.value);
+    return;
+  }
   if (!field) return;
   const s = store.get();
   switch (field) {
@@ -1303,6 +1359,10 @@ function handleSubmit(event: Event): void {
     });
     return;
   }
+  if (formKind === "encoding-remedy") {
+    void submitEncodingRemedy();
+    return;
+  }
   if (formKind === "job-password") {
     const id = form.dataset.id || "";
     const field = form.elements.namedItem("password");
@@ -1374,6 +1434,8 @@ async function boot(): Promise<void> {
       const s = store.get();
       if (s.passwordPrompt.open) {
         store.set({ passwordPrompt: { open: false, archiveId: "", message: "", password: "", save: false } });
+      } else if (s.encodingPrompt.open) {
+        store.set({ encodingPrompt: { ...s.encodingPrompt, open: false, plan: null, error: "" } });
       } else if (s.picker.open) {
         closePicker();
       } else if (s.previewOpen) {

@@ -1,6 +1,6 @@
 import type {
-  ArchiveEntry, ArchiveItem, Bootstrap, CompressState, EntriesPage, FileNode, FsEntry, Job,
-  Prefs, PreviewData, ScanPackage, VaultEntry, VaultExport, VaultImportResult
+  ArchiveEntry, ArchiveItem, Bootstrap, CompressState, EncodingPlan, EntriesPage, FileNode, FsEntry,
+  Job, Prefs, PreviewData, ScanPackage, VaultEntry, VaultExport, VaultImportResult
 } from "./types";
 
 const MB = 1024 * 1024;
@@ -146,6 +146,15 @@ const jobs: Job[] = [
     progress: null, currentFile: null, attempts: 0, error: null, warnings: [],
     volumes: null, passwordTried: 0, deleted: [], createdAt: ago(2), startedAt: null, endedAt: null,
     log: ["已入队，等待空闲槽位"]
+  },
+  {
+    id: "job-206", kind: "extract", state: "done", phase: "landed",
+    name: "旧文档.zip", source: ["/vol1/下载/旧文档.zip"], dest: "/vol1/下载/旧文档", order: 6,
+    progress: { percent: 100, bytesDone: 320 * MB, bytesTotal: 320 * MB, speedBps: 0, etaSec: 0 },
+    currentFile: null, attempts: 1, error: null,
+    warnings: [{ code: "ENCODING_FIX_FAILED", message: "部分文件名编码修复失败，已保留原始字节" }],
+    volumes: null, passwordTried: 0, deleted: [], createdAt: ago(95), startedAt: ago(94), endedAt: ago(90),
+    log: ["解压完成", "部分文件名疑似乱码，可在详情中重新识别"]
   }
 ];
 
@@ -454,6 +463,45 @@ export function mockJobPassword(id: string): Job | null {
   job.passwordTried += 1;
   job.log?.push("已提交手动密码，重新排队");
   return clone(job);
+}
+
+const remedySamples: EncodingPlan["items"] = [
+  { nameRaw: "suLK1M7EvP4udHh0", to: "测试文件.txt" },
+  { nameRaw: "sai45i5kb2M=", to: "报告.doc" },
+  { nameRaw: "tdrI/bj2zsS8/i50eHQ=", to: "第三个文件.txt" }
+];
+
+export function mockEncodingPlan(jobId: string, encoding: string): EncodingPlan {
+  const job = db.jobs.find((item) => item.id === jobId);
+  const manual = encoding !== "" && encoding !== "auto";
+  return {
+    jobId,
+    target: job?.dest || "/vol1/下载/旧文档",
+    encoding: manual ? encoding : "gb18030",
+    confidence: manual ? 1 : 0.92,
+    needsFix: true,
+    suspected: false,
+    manual,
+    allowed: true,
+    total: remedySamples.length,
+    skipped: 0,
+    items: clone(remedySamples)
+  };
+}
+
+export function mockApplyEncoding(jobId: string, encoding: string): {
+  jobId: string; encoding: string; planned: number; applied: number; skipped: number; failed: number;
+} {
+  const job = db.jobs.find((item) => item.id === jobId);
+  job?.log?.push("已按 " + (encoding || "自动检测") + " 重新识别并重命名 3 个条目");
+  return {
+    jobId,
+    encoding: encoding || "gb18030",
+    planned: remedySamples.length,
+    applied: remedySamples.length,
+    skipped: 0,
+    failed: 0
+  };
 }
 
 function mockArchiveFor(path: string): ArchiveItem | undefined {

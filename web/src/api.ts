@@ -1,13 +1,13 @@
 import type {
-  ArchiveItem, Bootstrap, CompressState, EntriesPage, ExtractDefaults, FsEntry, Job, Prefs,
-  PreviewData, ScanPackage, UpdateStatus, VaultEntry, VaultExport, VaultImportResult
+  ArchiveItem, Bootstrap, CompressState, EncodingPlan, EntriesPage, ExtractDefaults, FsEntry, Job,
+  Prefs, PreviewData, ScanPackage, UpdateStatus, VaultEntry, VaultExport, VaultImportResult
 } from "./types";
 import { PREVIEW_MAX_BYTES } from "./types";
 import {
-  mockAddVault, mockBootstrap, mockCancelJob, mockClearFinished,
-  mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEntries, mockExportVault,
-  mockImportVault, mockJobPassword, mockListJobs, mockListDir, mockListVault, mockPreview,
-  mockReorderJobs, mockRetryJob, mockScanFolder, mockUpdatePrefs
+  mockAddVault, mockApplyEncoding, mockBootstrap, mockCancelJob, mockClearFinished,
+  mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEncodingPlan, mockEntries,
+  mockExportVault, mockImportVault, mockJobPassword, mockListJobs, mockListDir, mockListVault,
+  mockPreview, mockReorderJobs, mockRetryJob, mockScanFolder, mockUpdatePrefs
 } from "./mock";
 
 let mockMode = true;
@@ -348,6 +348,29 @@ export async function fetchUpdateStatus(): Promise<UpdateStatus> {
 
 export async function rollbackUpdate(): Promise<UpdateResult> {
   return request<UpdateResult>("/api/admin/rollback", { method: "POST", body: "{}" });
+}
+
+export interface EncodingApplyResult {
+  jobId?: string;
+  encoding?: string;
+  planned?: number;
+  applied?: number;
+  skipped?: number;
+  failed?: number;
+}
+
+export async function fetchEncodingPlan(jobId: string, encoding = ""): Promise<EncodingPlan> {
+  if (mockMode) return mockEncodingPlan(jobId, encoding);
+  const query = encoding ? "?encoding=" + encodeURIComponent(encoding) : "";
+  return request<EncodingPlan>("/api/jobs/" + encodeURIComponent(jobId) + "/encoding" + query);
+}
+
+export async function applyEncodingFix(jobId: string, encoding: string): Promise<EncodingApplyResult> {
+  if (mockMode) return mockApplyEncoding(jobId, encoding);
+  return request<EncodingApplyResult>("/api/jobs/" + encodeURIComponent(jobId) + "/encoding", {
+    method: "POST",
+    body: JSON.stringify({ encoding, confirm: true })
+  });
 }
 
 export async function fetchDiagnostics(): Promise<string> {

@@ -70,6 +70,7 @@ function jobCard(s: AppState, job: Job): string {
     ? '<span class="badge soft">卷组 ' + job.volumes.first + "/" + job.volumes.total + "</span>"
     : "";
   const reorderable = job.state === "queued" || job.state === "waiting_password";
+  const canRemedy = job.kind === "extract" && job.state === "done" && Boolean(job.dest);
   return '<article class="job-card' + (reorderable ? " reorderable" : "") + '" data-job-id="' + esc(job.id) + '"' +
     (reorderable ? ' data-reorder="1"' : "") + ">" +
     '<div class="job-icon ' + job.kind + (reorderable ? " drag-handle" : "") + '"' +
@@ -95,6 +96,8 @@ function jobCard(s: AppState, job: Job): string {
     (job.state === "cancelling" ? '<button class="btn small ghost" disabled>取消中</button>' : "") +
     (canRetry ? '<button class="btn small" data-action="retry-job" data-id="' + esc(job.id) + '">' +
       icon("retry") + "重试</button>" : "") +
+    (canRemedy ? '<button class="btn small ghost" data-action="encoding-remedy" data-id="' + esc(job.id) +
+      '">' + icon("refresh") + "修复文件名</button>" : "") +
     '<button class="btn small ghost" data-action="toggle-details" data-id="' + esc(job.id) + '">' +
     (open ? "收起" : "详情") + "</button></div></article>";
 }

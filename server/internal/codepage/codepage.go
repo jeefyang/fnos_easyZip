@@ -309,11 +309,39 @@ type FixReport struct {
 	Failed  int
 }
 
-// FixDir 扫描已解压目录，按判定出的编码重命名非法 UTF-8 的名字。
-// manual 非空且非 auto 时强制该编码。改名失败、超长名与目标同名都跳过并
-// 记日志，不中断解压（SPEC §6.7）；返回值里的计数供任务层记告警与日志。
-func FixDir(root string, stem []byte, manual string) (FixReport, error) {
-	var report FixReport
+// Plan 是一次目录级重识别（dry-run）的结果，不改动磁盘。
+type Plan struct {
+	Result
+	// Total 是待改名条目总数；Items 只取前 limit 条。
+	Total   int
+	Skipped int
+	Items   []Rename
+}
+
+// ScanDir 扫描已解压目录，给出按 manual（或自动检测）重命名后的计划。
+// 与 FixDir 使用同一套判定与排序，但不执行 rename，供补救入口 dry-run。
+func ScanDir(root string, stem []byte, manual string, limit int) (Plan, error) {
+	var plan Plan
+	paths, names, err := scanPaths(root)
+	if err != nil {
+		return plan, err
+	}
+	plan.Result = Analyze(names, stem, manual)
+	if !plan.Result.Manual && !plan.Result.NeedsFix {
+		return plan, nil
+	}
+	all, skipped := planRenames(paths, plan.Result.Encoding)
+	plan.Skipped = skipped
+	plan.Total = len(all)
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+	}
+	plan.Items = all
+	return plan, nil
+}
+
+// scanPaths 遍历 root，收集全部路径与用于打分的非法 UTF-8 名字样本。
+func scanPaths(root string) ([]string, [][]byte, error) {
 	var names [][]byte
 	var paths []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -333,6 +361,15 @@ func FixDir(root string, stem []byte, manual string) (FixReport, error) {
 		}
 		return nil
 	})
+	return paths, names, err
+}
+
+// FixDir 扫描已解压目录，按判定出的编码重命名非法 UTF-8 的名字。
+// manual 非空且非 auto 时强制该编码。改名失败、超长名与目标同名都跳过并
+// 记日志，不中断解压（SPEC §6.7）；返回值里的计数供任务层记告警与日志。
+func FixDir(root string, stem []byte, manual string) (FixReport, error) {
+	var report FixReport
+	paths, names, err := scanPaths(root)
 	if err != nil {
 		return report, err
 	}
