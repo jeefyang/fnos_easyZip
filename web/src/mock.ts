@@ -166,6 +166,7 @@ const vault: VaultEntry[] = [
 const prefs: Prefs = {
   smartExtract: true,
   deleteAfter: false,
+  tryVault: true,
   theme: "light",
   defaultDir: "/vol1/下载",
   encoding: "auto"

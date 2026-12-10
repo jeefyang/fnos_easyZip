@@ -21,17 +21,19 @@ const (
 type Prefs struct {
 	SmartExtract bool   `json:"smartExtract"`
 	DeleteAfter  bool   `json:"deleteAfter"`
+	TryVault     bool   `json:"tryVault"`
 	Theme        string `json:"theme"`
 	DefaultDir   string `json:"defaultDir"`
 	Encoding     string `json:"encoding"`
 }
 
 // DefaultPrefs 返回没有偏好文件、以及旧文件缺字段时使用的默认值。
-// smartExtract 默认开启，deleteAfter 默认关闭（SPEC §6、§9.2）。
+// smartExtract 与 tryVault 默认开启，deleteAfter 默认关闭（SPEC §6、§9.2）。
 func DefaultPrefs() Prefs {
 	return Prefs{
 		SmartExtract: true,
 		DeleteAfter:  false,
+		TryVault:     true,
 		Theme:        ThemeLight,
 		DefaultDir:   "",
 		Encoding:     EncodingAuto,

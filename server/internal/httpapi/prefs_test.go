@@ -46,12 +46,12 @@ func TestPrefsDefaultsAndPatch(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Data.SmartExtract || got.Data.DeleteAfter || got.Data.Theme != store.ThemeLight ||
+	if !got.Data.SmartExtract || got.Data.DeleteAfter || !got.Data.TryVault || got.Data.Theme != store.ThemeLight ||
 		got.Data.Encoding != store.EncodingAuto {
 		t.Fatalf("defaults = %+v", got.Data)
 	}
 
-	rec = prefsRequest(t, s, http.MethodPut, `{"theme":"dark","smartExtract":false,"deleteAfter":true,"encoding":"big5","defaultDir":"/vol1/下载"}`)
+	rec = prefsRequest(t, s, http.MethodPut, `{"theme":"dark","smartExtract":false,"deleteAfter":true,"tryVault":false,"encoding":"big5","defaultDir":"/vol1/下载"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -59,7 +59,7 @@ func TestPrefsDefaultsAndPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Data.Theme != store.ThemeDark || got.Data.SmartExtract || !got.Data.DeleteAfter ||
-		got.Data.Encoding != "big5" || got.Data.DefaultDir != "/vol1/下载" {
+		got.Data.TryVault || got.Data.Encoding != "big5" || got.Data.DefaultDir != "/vol1/下载" {
 		t.Fatalf("saved = %+v", got.Data)
 	}
 
@@ -71,8 +71,21 @@ func TestPrefsDefaultsAndPatch(t *testing.T) {
 	if err := json.Unmarshal(partial.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Data.Theme != store.ThemeLight || !got.Data.DeleteAfter || got.Data.DefaultDir != "/vol1/下载" {
+	if got.Data.Theme != store.ThemeLight || !got.Data.DeleteAfter || got.Data.TryVault ||
+		got.Data.DefaultDir != "/vol1/下载" {
 		t.Fatalf("partial = %+v body=%s", got.Data, partial.Body.String())
+	}
+
+	// tryVault 可以单独改回 true。
+	toggle := prefsRequest(t, s, http.MethodPut, `{"tryVault":true}`)
+	if toggle.Code != http.StatusOK {
+		t.Fatalf("tryVault put status = %d body=%s", toggle.Code, toggle.Body.String())
+	}
+	if err := json.Unmarshal(toggle.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Data.TryVault {
+		t.Fatalf("tryVault = %v body=%s", got.Data.TryVault, toggle.Body.String())
 	}
 }
 
