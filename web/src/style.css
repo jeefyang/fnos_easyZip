@@ -79,6 +79,7 @@ h1, h2, h3, p { margin: 0; }
 .mode-chip.mock .mode-dot { background: var(--warn); }
 .mode-chip.live .mode-dot { background: var(--ok); }
 .version-chip { font-size: 11px; color: var(--muted); }
+.version-chip.mismatch { color: var(--warn, #b45309); font-weight: 600; }
 
 .main { flex: 1; width: 100%; padding: 22px 24px 112px; min-width: 0; }
 .page { max-width: 1280px; margin: 0 auto; }
@@ -404,7 +405,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
   .pkg { min-width: 210px; flex: 1 0 210px; }
   .inbox-foot { display: none; }
   .appbar { height: 58px; padding: 0 14px; }
-  .version-chip { display: none; }
+  .version-chip:not(.mismatch) { display: none; }
   .main { padding: 14px 12px 112px; }
   .pagehead { align-items: flex-start; flex-direction: column; gap: 3px; margin-bottom: 12px; }
   .pagehead h1 { font-size: 21px; }

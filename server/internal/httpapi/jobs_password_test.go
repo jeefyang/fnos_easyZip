@@ -62,6 +62,10 @@ func (e *pwTestExtractor) ResolveBase(_ context.Context, _ int, dest, first stri
 	return filepath.Dir(first), nil
 }
 
+func (e *pwTestExtractor) DeleteSource(context.Context, int, extract.Group) ([]string, []extract.Warning, error) {
+	return nil, nil, nil
+}
+
 func (e *pwTestExtractor) Extract(_ context.Context, req extract.Request) (extract.Result, error) {
 	if req.Password != "pw" {
 		return extract.Result{}, apperr.New(apperr.CodePasswordRequired, "需要密码", "输入密码")

@@ -57,6 +57,20 @@ func TestSevenZipPUANameRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSevenZipRawNameKeepsInvalidBytes(t *testing.T) {
+	// 7zz 在无法转码时也可能把原始字节原样写进 -sccUTF-8 输出；按 rune 迭代
+	// 会把它们换成 U+FFFD，导致 GBK/Big5 文件名在列表阶段就丢失。
+	raw := []byte{0xd6, 0xd0, 0xce, 0xc4, '.', 't', 'x', 't'}
+	got := sevenZipName(string(raw))
+	if string(got) != string(raw) {
+		t.Fatalf("raw name: got %x want %x", got, raw)
+	}
+	res := decodeNames([]Entry{{NameRaw: got}}, "gbk.zip")
+	if !res.NeedsFix || res.Encoding != "gb18030" || res.Entries[0].Name != "中文.txt" {
+		t.Fatalf("decode: %+v", res)
+	}
+}
+
 func TestParseSevenZipSltKeepsArchiveBlockOut(t *testing.T) {
 	out := fmt.Sprintf("Listing archive: a.7z\n\n--\nPath = a.7z\nType = 7z\n\n----------\nPath = x\nSize = 2\n")
 	entries, err := parseSevenZipSlt(out)

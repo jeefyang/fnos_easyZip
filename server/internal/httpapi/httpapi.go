@@ -115,6 +115,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/jobs/{id}/encoding", s.handleEncodingApply)
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleJobCancel)
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.handleJobRetry)
+	mux.HandleFunc("POST /api/jobs/{id}/delete-source", s.handleJobDeleteSource)
 	mux.HandleFunc("PUT /api/admin/concurrency", s.handleAdminConcurrency)
 	mux.HandleFunc("GET /api/admin/concurrency", s.handleConcurrencyGet)
 	if s.Updater != nil {

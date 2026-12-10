@@ -7,7 +7,7 @@ package job
 import (
 	"crypto/rand"
 	"fmt"
-	"path/filepath"
+	"strconv"
 	"time"
 
 	"easyzip/internal/extract"
@@ -76,10 +76,10 @@ type Progress struct {
 
 // Volumes 是解压任务的卷组摘要。
 type Volumes struct {
-	IsVolume bool     `json:"isVolume"`
-	First    string   `json:"first,omitempty"`
-	Total    int      `json:"total"`
-	Missing  []string `json:"missing,omitempty"`
+	IsVolume bool  `json:"isVolume"`
+	First    int   `json:"first,omitempty"`
+	Total    int   `json:"total"`
+	Missing  []int `json:"missing,omitempty"`
 }
 
 // Job 是对外契约里的任务对象（SPEC §9.2.1）。
@@ -227,14 +227,20 @@ func isCrockford(c byte) bool {
 	return false
 }
 
+// volumesOf 只对分卷包返回卷组信息；普通包返回 nil，避免界面显示「卷组 x/1」。
+// first 与 missing 都是卷号（.001/.z01/.r00/.part1 里的数字），与前端契约一致。
 func volumesOf(g extract.Group) *Volumes {
-	v := &Volumes{
-		IsVolume: g.IsVolume,
-		First:    filepath.Base(g.First),
-		Total:    g.Total,
+	if !g.IsVolume {
+		return nil
+	}
+	v := &Volumes{IsVolume: true, First: 1, Total: g.Total}
+	if n, err := strconv.Atoi(volumeNumber(g.First)); err == nil {
+		v.First = n
 	}
 	for _, missing := range g.Missing {
-		v.Missing = append(v.Missing, volumeNumber(missing))
+		if n, err := strconv.Atoi(volumeNumber(missing)); err == nil {
+			v.Missing = append(v.Missing, n)
+		}
 	}
 	return v
 }
@@ -271,7 +277,7 @@ func cloneJob(j *Job) *Job {
 	}
 	if j.Volumes != nil {
 		v := *j.Volumes
-		v.Missing = append([]string(nil), j.Volumes.Missing...)
+		v.Missing = append([]int(nil), j.Volumes.Missing...)
 		cp.Volumes = &v
 	}
 	if j.StartedAt != nil {

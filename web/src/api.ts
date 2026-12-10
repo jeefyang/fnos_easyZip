@@ -7,7 +7,7 @@ import {
   mockAddVault, mockApplyEncoding, mockBootstrap, mockCancelJob, mockClearFinished,
   mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEncodingPlan, mockEntries,
   mockExportVault, mockImportVault, mockJobPassword, mockListJobs, mockListDir, mockListVault,
-  mockPreview, mockReorderJobs, mockRetryJob, mockScanFolder, mockUpdatePrefs
+  mockPreview, mockReorderJobs, mockRetryDeleteSource, mockRetryJob, mockScanFolder, mockUpdatePrefs
 } from "./mock";
 
 let mockMode = true;
@@ -202,6 +202,11 @@ export async function cancelJob(id: string): Promise<Job | null> {
 export async function retryJob(id: string): Promise<Job | null> {
   if (mockMode) return mockRetryJob(id);
   return request<Job>("/api/jobs/" + encodeURIComponent(id) + "/retry", { method: "POST", body: "{}" });
+}
+
+export async function retryDeleteSource(id: string): Promise<Job | null> {
+  if (mockMode) return mockRetryDeleteSource(id);
+  return request<Job>("/api/jobs/" + encodeURIComponent(id) + "/delete-source", { method: "POST", body: "{}" });
 }
 
 export async function submitJobPassword(id: string, password: string): Promise<Job | null> {
