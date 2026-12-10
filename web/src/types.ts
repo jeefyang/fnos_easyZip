@@ -1,6 +1,11 @@
 export type Route = "extract" | "compress" | "queue" | "settings";
 export type Theme = "light" | "dark";
 export type Encoding = "auto" | "gb18030" | "big5" | "cp932" | "cp949" | "cp1252" | "cp437";
+
+export const ENCODINGS: Encoding[] = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
+
+// 与后端 httpapi.defaultPreviewBytes 保持一致，界面文案与请求共用。
+export const PREVIEW_MAX_BYTES = 256 * 1024;
 export type JobKind = "extract" | "compress";
 export type JobState =
   | "queued"
@@ -13,22 +18,46 @@ export type JobState =
 export type JobFilter = "all" | "running" | "done" | "failed";
 export type DestMode = "here" | "custom";
 
+export interface PreviewData {
+  entryId?: number;
+  name?: string;
+  nameRaw?: string;
+  nameDisplay?: string;
+  encodingDetected?: string;
+  confidence?: number;
+  needsFix?: boolean;
+  encodingManual?: boolean;
+  kind: "text" | "image" | "binary";
+  mime?: string;
+  content?: string;
+  base64?: boolean;
+  encoding?: string;
+  size?: number;
+  truncated?: boolean;
+}
+
 export interface FileNode {
   id: string;
+  entryId?: number;
   name: string;
   kind: "dir" | "file";
   size?: number;
   children?: FileNode[];
-  preview?: {
-    kind: "text" | "image" | "binary";
-    text?: string;
-  };
+  preview?: PreviewData;
+  previewError?: string;
 }
 
 export interface ArchiveOptions {
   smartExtract: boolean;
   deleteSource: boolean;
   encoding: Encoding;
+}
+
+export interface ArchiveEncodingMeta {
+  detected: string;
+  confidence: number;
+  needsFix: boolean;
+  manual: boolean;
 }
 
 export interface ArchiveItem {
@@ -41,6 +70,12 @@ export interface ArchiveItem {
   volumes?: { first: number; total: number };
   options: ArchiveOptions;
   files: FileNode[];
+  fingerprint?: string;
+  password?: string;
+  encodingMeta?: ArchiveEncodingMeta;
+  loaded?: boolean;
+  loading?: boolean;
+  error?: string;
 }
 
 export interface ExtractDefaults {
@@ -106,11 +141,68 @@ export interface VaultEntry {
 }
 
 export interface Prefs {
-  theme: Theme;
-  maxConcurrent: number;
-  defaultDest: string;
   smartExtract: boolean;
-  fixEncoding: boolean;
+  deleteAfter: boolean;
+  theme: Theme;
+  defaultDir: string;
+  encoding: Encoding;
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modified: string;
+}
+
+export interface ScanPackage {
+  name: string;
+  path: string;
+  size: number;
+  isVolume: boolean;
+  total: number;
+  missing?: string[];
+  missingFirst?: boolean;
+}
+
+export interface ArchiveEntry {
+  index: number;
+  nameDisplay: string;
+  isDir: boolean;
+  size: number;
+  encrypted?: boolean;
+}
+
+export interface EntriesPage {
+  entries: ArchiveEntry[];
+  total: number;
+  offset: number;
+  limit: number;
+  encodingDetected: string;
+  confidence: number;
+  needsFix: boolean;
+  encodingManual: boolean;
+  fingerprint?: string;
+}
+
+export interface PickerState {
+  open: boolean;
+  mode: "file" | "folder";
+  purpose: "add" | "dest";
+  path: string;
+  entries: FsEntry[];
+  loading: boolean;
+  error: string | null;
+  selected: string[];
+}
+
+export interface PasswordPrompt {
+  open: boolean;
+  archiveId: string;
+  message: string;
+  password: string;
+  save: boolean;
 }
 
 export interface AppContext {
@@ -128,6 +220,7 @@ export interface Bootstrap {
   vault: VaultEntry[];
   prefs: Prefs;
   context: AppContext;
+  concurrency: number;
 }
 
 export interface CompressState {
@@ -153,6 +246,7 @@ export interface AppState extends Bootstrap {
   scope: "current" | "all";
   previewOpen: boolean;
   previewEntryId: string | null;
+  previewLoading: boolean;
   fileSelection: string[];
   queueFilter: JobFilter;
   detailJobId: string | null;
@@ -160,4 +254,6 @@ export interface AppState extends Bootstrap {
   toast: string | null;
   extract: ExtractDefaults;
   compress: CompressState;
+  picker: PickerState;
+  passwordPrompt: PasswordPrompt;
 }

@@ -22,6 +22,9 @@ type fakeLister struct {
 	res  engine.ListResult
 	err  error
 	reqs []engine.ListRequest
+
+	extract    func(context.Context, engine.ExtractRequest) error
+	extractReq []engine.ExtractRequest
 }
 
 func (f *fakeLister) List(_ context.Context, req engine.ListRequest) (engine.ListResult, error) {
@@ -30,6 +33,14 @@ func (f *fakeLister) List(_ context.Context, req engine.ListRequest) (engine.Lis
 		return engine.ListResult{}, f.err
 	}
 	return f.res, nil
+}
+
+func (f *fakeLister) Extract(ctx context.Context, req engine.ExtractRequest, _ func(engine.Progress)) error {
+	f.extractReq = append(f.extractReq, req)
+	if f.extract != nil {
+		return f.extract(ctx, req)
+	}
+	return nil
 }
 
 func newArchiveServer(t *testing.T) (*Server, *fakeLister, string) {
@@ -203,5 +214,152 @@ func TestArchiveRoutesRequireIdentity(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPatch, "/api/archives/encoding", strings.NewReader("{}"))
 	if rec := serveT3(s, req); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("patch status = %d", rec.Code)
+	}
+}
+
+func previewRequest(t *testing.T, s *Server, archive, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	p := "/api/archives/preview?path=" + url.QueryEscape(archive)
+	if query != "" {
+		p += "&" + query
+	}
+	req := httptest.NewRequest(http.MethodGet, p, nil)
+	setGatewayHeaders(req, "1000", "alice", "false")
+	return serveT3(s, req)
+}
+
+func TestArchivePreviewText(t *testing.T) {
+	s, lister, archive := newArchiveServer(t)
+	lister.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		return os.WriteFile(filepath.Join(req.Dest, req.Entries[0]), []byte("hello 预览"), 0o600)
+	}
+	rec := previewRequest(t, s, archive, "entryId=0")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Data archivePreviewData
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Data.Kind != "text" || out.Data.Content != "hello 预览" || out.Data.Name != "normal.txt" ||
+		out.Data.Base64 || out.Data.Truncated {
+		t.Fatalf("data = %+v", out.Data)
+	}
+	if len(lister.extractReq) != 1 || lister.extractReq[0].Archive != filepath.Clean(archive) ||
+		lister.extractReq[0].Entries[0] != "normal.txt" {
+		t.Fatalf("extract req = %+v", lister.extractReq)
+	}
+}
+
+func TestArchivePreviewTruncates(t *testing.T) {
+	s, lister, archive := newArchiveServer(t)
+	lister.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		return os.WriteFile(filepath.Join(req.Dest, req.Entries[0]), []byte("abcdef"), 0o600)
+	}
+	rec := previewRequest(t, s, archive, "entryId=0&maxBytes=3")
+	var out struct {
+		Data archivePreviewData
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Data.Content != "abc" || !out.Data.Truncated {
+		t.Fatalf("data = %+v", out.Data)
+	}
+}
+
+func TestArchivePreviewImageIsBase64(t *testing.T) {
+	s, lister, archive := newArchiveServer(t)
+	lister.res.Entries = []engine.Entry{{Name: "pic.png", NameRaw: []byte("pic.png"), Size: 4}}
+	lister.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		return os.WriteFile(filepath.Join(req.Dest, req.Entries[0]), []byte{0x89, 'P', 'N', 'G'}, 0o600)
+	}
+	rec := previewRequest(t, s, archive, "entryId=0")
+	var out struct {
+		Data archivePreviewData
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Data.Kind != "image" || !out.Data.Base64 || out.Data.MIME != "image/png" ||
+		out.Data.Content != "iVBORw==" {
+		t.Fatalf("data = %+v", out.Data)
+	}
+}
+
+func TestArchivePreviewRejectsDirAndBadIndex(t *testing.T) {
+	s, lister, archive := newArchiveServer(t)
+	lister.res.Entries = []engine.Entry{{Name: "dir/", NameRaw: []byte("dir/"), IsDir: true}}
+	if rec := previewRequest(t, s, archive, "entryId=0"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("dir status = %d", rec.Code)
+	}
+	if rec := previewRequest(t, s, archive, "entryId=9"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("index status = %d", rec.Code)
+	}
+	if rec := previewRequest(t, s, archive, "entryId=x"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("parse status = %d", rec.Code)
+	}
+}
+
+func TestArchivePreviewPassesPassword(t *testing.T) {
+	s, lister, archive := newArchiveServer(t)
+	lister.res.Entries = []engine.Entry{{
+		Name: "normal.txt", NameRaw: []byte("normal.txt"), Size: 1, Encrypted: true,
+	}}
+	lister.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		return os.WriteFile(filepath.Join(req.Dest, req.Entries[0]), []byte("x"), 0o600)
+	}
+	rec := previewRequest(t, s, archive, "entryId=0&password=pw")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(lister.reqs) != 1 || lister.reqs[0].Password != "pw" {
+		t.Fatalf("list reqs = %+v", lister.reqs)
+	}
+	if len(lister.extractReq) != 1 || lister.extractReq[0].Password != "pw" || !lister.extractReq[0].Encrypted {
+		t.Fatalf("extract reqs = %+v", lister.extractReq)
+	}
+}
+
+func TestExtractedFileRejectsTraversal(t *testing.T) {
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(root, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := extractedFile(root, filepath.ToSlash(rel)); err == nil {
+		t.Fatalf("traversal escaped root: %s", got)
+	}
+	inside := filepath.Join(root, "inside.txt")
+	if err := os.WriteFile(inside, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := extractedFile(root, "inside.txt")
+	if err != nil || got != inside {
+		t.Fatalf("inside = %q, %v", got, err)
+	}
+}
+
+func TestArchivePreviewTruncationKeepsUTF8Prefix(t *testing.T) {
+	s, lister, archive := newArchiveServer(t)
+	lister.extract = func(_ context.Context, req engine.ExtractRequest) error {
+		return os.WriteFile(filepath.Join(req.Dest, req.Entries[0]), []byte("中文"), 0o600)
+	}
+	rec := previewRequest(t, s, archive, "entryId=0&maxBytes=4")
+	var out struct {
+		Data archivePreviewData
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Data.Content != "中" || !out.Data.Truncated {
+		t.Fatalf("data = %+v", out.Data)
 	}
 }
