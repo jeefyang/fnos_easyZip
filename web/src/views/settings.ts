@@ -1,5 +1,5 @@
 import type { AppState } from "../types";
-import { esc, fmtWhen, icon, switchEl } from "../ui";
+import { encodingLabel, esc, fmtWhen, icon, switchEl } from "../ui";
 
 function pageHead(): string {
   return '<div class="pagehead"><div><h1>设置</h1><p>本机偏好、密码库与数据管理</p></div>' +
@@ -9,7 +9,11 @@ function pageHead(): string {
 function generalCard(s: AppState): string {
   const p = s.prefs;
   const concurrencyOptions = [1, 2, 3, 4].map((value) =>
-    '<option value="' + value + '"' + (p.maxConcurrent === value ? " selected" : "") + ">" + value + "</option>").join("");
+    '<option value="' + value + '"' + (s.concurrency === value ? " selected" : "") + ">" + value + "</option>").join("");
+  const encodings = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
+  const encodingOptions = encodings.map((value) =>
+    '<option value="' + value + '"' + (p.encoding === value ? " selected" : "") + ">" +
+    esc(encodingLabel(value)) + "</option>").join("");
   return '<section class="card settings-card">' +
     '<div class="card-h"><div><b>常规</b></div></div>' +
     '<div class="settings-row"><div class="settings-copy"><b>主题</b><small>跟随本机，不跟随系统</small></div>' +
@@ -22,11 +26,13 @@ function generalCard(s: AppState): string {
     '<select class="select narrow" data-field="concurrency"' + (s.context.isAdmin ? "" : " disabled") + ">" +
     concurrencyOptions + "</select></div>" +
     '<div class="settings-row"><div class="settings-copy"><b>默认解压位置</b><small>「指定目录」时的预填值</small></div>' +
-    '<input class="path-input" type="text" data-field="default-dest" value="' + esc(p.defaultDest) + '"></div>' +
+    '<input class="path-input" type="text" data-field="default-dir" value="' + esc(p.defaultDir) + '"></div>' +
     '<div class="settings-row"><div class="settings-copy"><b>默认开启智能解压</b><small>新入箱的包沿用这个默认值</small></div>' +
     switchEl({ field: "pref-smart", checked: p.smartExtract }) + "</div>" +
-    '<div class="settings-row"><div class="settings-copy"><b>默认修复中文文件名</b><small>检测到乱码时优先尝试 GB18030</small></div>' +
-    switchEl({ field: "pref-fix", checked: p.fixEncoding }) + "</div>" +
+    '<div class="settings-row"><div class="settings-copy"><b>默认删除源包</b><small>新入箱的包沿用；提交前仍会确认</small></div>' +
+    switchEl({ field: "pref-delete", checked: p.deleteAfter }) + "</div>" +
+    '<div class="settings-row"><div class="settings-copy"><b>默认文件名编码</b><small>中文乱码时手动指定，自动检测为默认</small></div>' +
+    '<select class="select small-select" data-field="pref-encoding">' + encodingOptions + "</select></div>" +
     "</section>";
 }
 

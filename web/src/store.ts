@@ -43,6 +43,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     scope: "all",
     previewOpen: false,
     previewEntryId: null,
+    previewLoading: false,
     fileSelection: allFileIds(current),
     queueFilter: "all",
     detailJobId: null,
@@ -50,7 +51,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     toast: null,
     extract: {
       destMode: "here",
-      dest: boot.prefs.defaultDest,
+      dest: boot.prefs.defaultDir,
       password: "",
       tryVault: true
     },
@@ -63,10 +64,27 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
       password2: "",
       split: "0",
       testAfter: false,
-      dest: boot.prefs.defaultDest,
+      dest: boot.prefs.defaultDir,
       separate: false,
       solid: true,
       dictionary: ""
+    },
+    picker: {
+      open: false,
+      mode: "file",
+      purpose: "add",
+      path: "",
+      entries: [],
+      loading: false,
+      error: null,
+      selected: []
+    },
+    passwordPrompt: {
+      open: false,
+      archiveId: "",
+      message: "",
+      password: "",
+      save: false
     }
   };
 }

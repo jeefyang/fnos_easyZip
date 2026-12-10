@@ -1,5 +1,6 @@
 import type {
-  ArchiveItem, Bootstrap, CompressState, Job, Prefs, VaultEntry
+  ArchiveEntry, ArchiveItem, Bootstrap, CompressState, EntriesPage, FileNode, FsEntry, Job,
+  Prefs, PreviewData, ScanPackage, VaultEntry
 } from "./types";
 
 const MB = 1024 * 1024;
@@ -38,7 +39,7 @@ const inbox: ArchiveItem[] = [
       },
       {
         id: "trip-readme", name: "行程说明.txt", kind: "file", size: 3.1 * 1024,
-        preview: { kind: "text", text: "2026 海岛旅行\n\n第一天：抵达、入住\n第二天：环岛与日落\n第三天：返程\n\n原图保存在 照片/ 目录，视频已压缩。" }
+        preview: { kind: "text", content: "2026 海岛旅行\n\n第一天：抵达、入住\n第二天：环岛与日落\n第三天：返程\n\n原图保存在 照片/ 目录，视频已压缩。" }
       }
     ]
   },
@@ -53,16 +54,16 @@ const inbox: ArchiveItem[] = [
     files: [
       {
         id: "proj-src", name: "src", kind: "dir", children: [
-          { id: "proj-main", name: "main.ts", kind: "file", size: 12.4 * 1024, preview: { kind: "text", text: "export function boot() {\n  console.log(\"easyzip\");\n}\n" } },
-          { id: "proj-api", name: "api.ts", kind: "file", size: 8.7 * 1024, preview: { kind: "text", text: "export async function listJobs() {\n  // ...\n}\n" } }
+          { id: "proj-main", name: "main.ts", kind: "file", size: 12.4 * 1024, preview: { kind: "text", content: "export function boot() {\n  console.log(\"easyzip\");\n}\n" } },
+          { id: "proj-api", name: "api.ts", kind: "file", size: 8.7 * 1024, preview: { kind: "text", content: "export async function listJobs() {\n  // ...\n}\n" } }
         ]
       },
       {
         id: "proj-docs", name: "docs", kind: "dir", children: [
-          { id: "proj-spec", name: "SPEC.md", kind: "file", size: 46 * 1024, preview: { kind: "text", text: "# easyzip 规格\n\n四屏、七状态、三引擎。" } }
+          { id: "proj-spec", name: "SPEC.md", kind: "file", size: 46 * 1024, preview: { kind: "text", content: "# easyzip 规格\n\n四屏、七状态、三引擎。" } }
         ]
       },
-      { id: "proj-readme", name: "README.md", kind: "file", size: 2.2 * 1024, preview: { kind: "text", text: "# 项目备份\n\n内部资料，请勿外传。" } }
+      { id: "proj-readme", name: "README.md", kind: "file", size: 2.2 * 1024, preview: { kind: "text", content: "# 项目备份\n\n内部资料，请勿外传。" } }
     ]
   },
   {
@@ -76,8 +77,8 @@ const inbox: ArchiveItem[] = [
     files: [
       {
         id: "design-icons", name: "图标", kind: "dir", children: [
-          { id: "design-icon1", name: "archive.svg", kind: "file", size: 6.1 * 1024, preview: { kind: "text", text: "<svg viewBox=\"0 0 24 24\"></svg>" } },
-          { id: "design-icon2", name: "queue.svg", kind: "file", size: 4.8 * 1024, preview: { kind: "text", text: "<svg viewBox=\"0 0 24 24\"></svg>" } }
+          { id: "design-icon1", name: "archive.svg", kind: "file", size: 6.1 * 1024, preview: { kind: "text", content: "<svg viewBox=\"0 0 24 24\"></svg>" } },
+          { id: "design-icon2", name: "queue.svg", kind: "file", size: 4.8 * 1024, preview: { kind: "text", content: "<svg viewBox=\"0 0 24 24\"></svg>" } }
         ]
       },
       {
@@ -85,7 +86,21 @@ const inbox: ArchiveItem[] = [
           { id: "design-font1", name: "SourceHanSans.otf", kind: "file", size: 18 * MB, preview: { kind: "binary" } }
         ]
       },
-      { id: "design-license", name: "LICENSE.txt", kind: "file", size: 1.1 * 1024, preview: { kind: "text", text: "素材仅用于内部演示。" } }
+      { id: "design-license", name: "LICENSE.txt", kind: "file", size: 1.1 * 1024, preview: { kind: "text", content: "素材仅用于内部演示。" } }
+    ]
+  },
+  {
+    id: "arc-secret",
+    name: "加密备份.7z.001",
+    path: "/vol2/备份/加密备份.7z.001",
+    format: "7z",
+    sizeBytes: 860 * MB,
+    itemCount: 24,
+    volumes: { first: 1, total: 3 },
+    options: { smartExtract: true, deleteSource: false, encoding: "auto" },
+    files: [
+      { id: "secret-contract", name: "合同.pdf", kind: "file", size: 3.4 * MB, preview: { kind: "binary" } },
+      { id: "secret-list", name: "清单.txt", kind: "file", size: 1.8 * 1024, preview: { kind: "text", content: "加密备份内容清单\n\n1. 合同.pdf\n2. 清单.txt" } }
     ]
   }
 ];
@@ -140,12 +155,14 @@ const vault: VaultEntry[] = [
 ];
 
 const prefs: Prefs = {
-  theme: "light",
-  maxConcurrent: 2,
-  defaultDest: "/vol1/下载",
   smartExtract: true,
-  fixEncoding: true
+  deleteAfter: false,
+  theme: "light",
+  defaultDir: "/vol1/下载",
+  encoding: "auto"
 };
+
+const concurrency = 2;
 
 const context = {
   uid: 1000,
@@ -162,22 +179,33 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function nextOrder(): number {
-  return db.jobs.reduce((max, job) => Math.max(max, job.order), 0) + 1;
+function withEntryIds(archive: ArchiveItem): ArchiveItem {
+  let next = 0;
+  const walk = (nodes: FileNode[]): void => {
+    for (const node of nodes) {
+      if (node.kind === "dir") walk(node.children || []);
+      else node.entryId = next++;
+    }
+  };
+  walk(archive.files);
+  return { ...archive, loaded: archive.id !== "arc-secret" };
 }
 
-function fileName(path: string): string {
-  return path.split("/").filter(Boolean).pop() || path;
+export function mockBootstrap(): Bootstrap {
+  return clone({
+    inbox: db.inbox.map(withEntryIds), jobs: db.jobs, vault: db.vault, prefs: db.prefs,
+    context: db.context, concurrency
+  });
+}
+
+function nextOrder(): number {
+  return db.jobs.reduce((max, job) => Math.max(max, job.order), 0) + 1;
 }
 
 function parentPath(path: string): string {
   const parts = path.split("/");
   parts.pop();
   return parts.join("/") || "/";
-}
-
-export function mockBootstrap(): Bootstrap {
-  return clone({ inbox: db.inbox, jobs: db.jobs, vault: db.vault, prefs: db.prefs, context: db.context });
 }
 
 export function mockCreateExtractJobs(archives: ArchiveItem[], destMode: "here" | "custom", dest: string): Job[] {
@@ -305,32 +333,115 @@ export function mockJobPassword(id: string): Job | null {
   return clone(job);
 }
 
-export const mockSampleArchive = (): ArchiveItem => ({
-  id: "arc-added-" + Date.now(),
-  name: "新加入的压缩包.zip",
-  path: "/vol1/下载/新加入的压缩包.zip",
-  format: "zip",
-  sizeBytes: 48 * MB,
-  itemCount: 12,
-  options: { smartExtract: true, deleteSource: false, encoding: "auto" },
-  files: [
-    { id: "added-readme", name: "说明.txt", kind: "file", size: 1024, preview: { kind: "text", text: "这是一个刚加入入箱的演示压缩包。" } }
-  ]
-});
+function mockArchiveFor(path: string): ArchiveItem | undefined {
+  return db.inbox.find((archive) => archive.path === path || archive.name === path);
+}
 
-export const mockFolderScan = (): ArchiveItem => ({
-  id: "arc-scan-" + Date.now(),
-  name: "扫描结果.zip",
-  path: "/vol1/照片/扫描结果.zip",
-  format: "zip",
-  sizeBytes: 96 * MB,
-  itemCount: 6,
-  options: { smartExtract: true, deleteSource: false, encoding: "auto" },
-  files: [
-    { id: "scan-file", name: "扫描说明.txt", kind: "file", size: 512, preview: { kind: "text", text: "扫描文件夹第一层中的压缩包后生成。" } }
-  ]
-});
+interface FlatFile {
+  node: FileNode;
+  path: string;
+}
 
-export function mockFileName(path: string): string {
-  return fileName(path);
+function flattenFiles(nodes: FileNode[], prefix = "", out: FlatFile[] = []): FlatFile[] {
+  for (const node of nodes) {
+    const path = prefix ? prefix + "/" + node.name : node.name;
+    if (node.kind === "dir") {
+      flattenFiles(node.children || [], path, out);
+    } else {
+      out.push({ node, path });
+    }
+  }
+  return out;
+}
+
+export function mockEntries(path: string, password?: string): EntriesPage {
+  const archive = mockArchiveFor(path);
+  if (archive?.id === "arc-secret" && password !== "backup-2026") {
+    const code = password ? "PASSWORD_WRONG" : "PASSWORD_REQUIRED";
+    const message = password ? "密码错误，请重试" : "该压缩包已加密，请输入密码";
+    throw Object.assign(new Error(message), { code });
+  }
+  const files = archive ? flattenFiles(archive.files) : [];
+  const entries: ArchiveEntry[] = files.map((file, index) => ({
+    index,
+    nameDisplay: file.path,
+    isDir: false,
+    size: file.node.size || 0
+  }));
+  return {
+    entries,
+    total: entries.length,
+    offset: 0,
+    limit: entries.length,
+    encodingDetected: archive?.options.encoding === "auto" ? "utf-8" : archive?.options.encoding || "utf-8",
+    confidence: 1,
+    needsFix: false,
+    encodingManual: false,
+    fingerprint: "mock"
+  };
+}
+
+const transparentPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+export function mockPreview(path: string, entryId: number): PreviewData {
+  const archive = mockArchiveFor(path);
+  const files = archive ? flattenFiles(archive.files) : [];
+  const file = files[entryId];
+  if (!file) throw new Error("条目不存在");
+  const kind = file.node.preview?.kind || "binary";
+  if (kind === "text") {
+    return {
+      entryId, name: file.path, kind: "text", mime: "text/plain",
+      content: file.node.preview?.content || "", base64: false,
+      size: file.node.size || 0, truncated: false
+    };
+  }
+  if (kind === "image") {
+    return {
+      entryId, name: file.path, kind: "image", mime: "image/png",
+      content: transparentPng, base64: true, size: file.node.size || 0, truncated: false
+    };
+  }
+  return {
+    entryId, name: file.path, kind: "binary", mime: "application/octet-stream",
+    content: "", base64: false, size: file.node.size || 0, truncated: false
+  };
+}
+
+export function mockListDir(path: string): { path: string; entries: FsEntry[] } {
+  const root = path.replace(/\/+$/, "") || "/";
+  const dirs: FsEntry[] = [];
+  if (root === "/") {
+    dirs.push(
+      { name: "vol1", path: "/vol1", isDir: true, size: 0, modified: "" },
+      { name: "vol2", path: "/vol2", isDir: true, size: 0, modified: "" }
+    );
+  } else if (root === "/vol1") {
+    dirs.push(
+      { name: "照片", path: "/vol1/照片", isDir: true, size: 0, modified: "" },
+      { name: "下载", path: "/vol1/下载", isDir: true, size: 0, modified: "" },
+      { name: "文档", path: "/vol1/文档", isDir: true, size: 0, modified: "" }
+    );
+  }
+  const files: FsEntry[] = db.inbox
+    .filter((archive) => archive.path.startsWith(root === "/" ? "/" : root + "/"))
+    .filter((archive) => !archive.path.slice(root === "/" ? 1 : root.length + 1).includes("/"))
+    .map((archive) => ({
+      name: archive.name, path: archive.path, isDir: false,
+      size: archive.sizeBytes, modified: new Date().toISOString()
+    }));
+  return { path: root, entries: [...dirs, ...files] };
+}
+
+export function mockScanFolder(path: string): { path: string; packages: ScanPackage[] } {
+  return {
+    path,
+    packages: db.inbox.map((archive) => ({
+      name: archive.name,
+      path: archive.path,
+      size: archive.sizeBytes,
+      isVolume: Boolean(archive.volumes),
+      total: archive.volumes?.total || 1
+    }))
+  };
 }

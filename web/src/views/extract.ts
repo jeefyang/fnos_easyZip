@@ -1,6 +1,6 @@
 import type { AppState, ArchiveItem, FileNode } from "../types";
 import { currentArchive } from "../store";
-import { allFileIds, findNode, fileSizeLabel } from "../archive";
+import { findNode, fileSizeLabel } from "../archive";
 import {
   encodingLabel, esc, fmtBytes, formatClass, formatLabel, icon, switchEl
 } from "../ui";
@@ -49,13 +49,31 @@ function packageRow(s: AppState, archive: ArchiveItem): string {
   const volume = archive.volumes
     ? '<span class="vol">卷组 ' + archive.volumes.first + "/" + archive.volumes.total + "</span>"
     : "";
-  return '<div class="pkg' + (active ? " active" : "") + '" data-action="select-package" data-id="' + esc(archive.id) + '">' +
+  const status = archive.loading && !archive.loaded
+    ? " · 读取中"
+    : (archive.error && !archive.loaded ? " · " + archive.error : "");
+  return '<div class="pkg' + (active ? " active" : "") + '" draggable="true" data-action="select-package" data-id="' + esc(archive.id) + '">' +
     '<input class="pkg-check" type="checkbox" data-action="toggle-select" data-id="' + esc(archive.id) + '"' + (checked ? " checked" : "") + ">" +
     '<span class="fmt ' + formatClass(archive.format) + '">' + formatLabel(archive.format) + "</span>" +
     '<div class="pkg-body">' +
     '<div class="pkg-name">' + esc(archive.name) + volume + "</div>" +
-    '<div class="pkg-meta">' + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项</div>" +
+    '<div class="pkg-meta">' + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项" + esc(status) + "</div>" +
     "</div></div>";
+}
+
+function encodingBadge(archive: ArchiveItem): string {
+  const meta = archive.encodingMeta;
+  if (!meta) return "";
+  if (meta.manual) {
+    return '<span class="badge enc">手动 ' + esc(encodingLabel(archive.options.encoding)) + "</span>";
+  }
+  if (meta.needsFix) {
+    return '<span class="badge enc warn">疑似 ' + esc(encodingLabel(meta.detected)) + "</span>";
+  }
+  if (meta.detected && meta.detected !== "utf-8" && meta.confidence >= 0.5) {
+    return '<span class="badge enc">' + esc(encodingLabel(meta.detected)) + "</span>";
+  }
+  return "";
 }
 
 function packageHead(archive: ArchiveItem): string {
@@ -68,7 +86,8 @@ function packageHead(archive: ArchiveItem): string {
     '<div class="pkg-title"><h2>' + esc(archive.name) + "</h2>" +
     '<div class="path">' + icon("folder") + esc(archive.path) + "</div></div>" +
     "</div>" +
-    '<div class="pkg-head-meta">' + volume + "<span>" + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项</span></div>" +
+    '<div class="pkg-head-meta">' + volume + encodingBadge(archive) +
+    "<span>" + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项</span></div>" +
     '<div class="head-actions">' +
     '<button class="btn small ghost" data-action="reread">' + icon("refresh") + "重读</button>" +
     '<button class="btn small ghost" data-action="remove-current">' + icon("x") + "移除</button>" +
@@ -88,37 +107,75 @@ function treeRows(nodes: FileNode[], depth: number, selectedId: string | null): 
   }).join("");
 }
 
+function encodingSelect(current: string): string {
+  const choices = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
+  return '<select class="select small-select" data-field="encoding" title="文件名编码">' +
+    choices.map((value) => '<option value="' + value + '"' + (current === value ? " selected" : "") + ">" +
+      esc(encodingLabel(value)) + "</option>").join("") + "</select>";
+}
+
 function previewPane(s: AppState, archive: ArchiveItem): string {
   const node = findNode(archive.files, s.previewEntryId);
+  const head = node
+    ? '<div class="preview-h"><div><b>' + esc(node.name) + "</b><small>" +
+      (node.kind === "dir" ? "文件夹" : fileSizeLabel(node.size)) + "</small></div>" +
+      encodingSelect(archive.options.encoding) +
+      '<button class="btn small ghost preview-close" data-action="preview-toggle">关闭</button></div>'
+    : "";
   if (!node) {
     return '<div class="preview-pane"><div class="preview-empty">' + icon("file") +
       "<p>选择左侧文件查看内容</p><small>预览不会解压到磁盘</small></div></div>";
   }
-  let body = '<div class="preview-empty">' + icon("file") + "<p>此文件暂不支持预览</p></div>";
-  if (node.preview?.kind === "text") {
-    body = '<pre class="preview-text">' + esc(node.preview.text || "") + "</pre>";
-  } else if (node.preview?.kind === "image") {
-    body = '<div class="preview-image">' + icon("image") + "<span>图片预览</span><small>" +
-      fileSizeLabel(node.size) + " · 骨架版显示占位</small></div>";
-  } else if (node.preview?.kind === "binary") {
-    body = '<div class="preview-empty">' + icon("image") + "<p>二进制文件</p><small>下载后可查看</small></div>";
+  if (node.kind === "dir") {
+    return '<div class="preview-pane">' + head +
+      '<div class="preview-empty">' + icon("folder") + "<p>文件夹不能预览</p></div></div>";
   }
-  return '<div class="preview-pane">' +
-    '<div class="preview-h"><div><b>' + esc(node.name) + "</b><small>" +
-    (node.kind === "dir" ? "文件夹" : fileSizeLabel(node.size)) + "</small></div></div>" + body + "</div>";
+  let body = '<div class="preview-empty">' + icon("file") + "<p>此文件暂不支持预览</p></div>";
+  if (s.previewLoading) {
+    body = '<div class="preview-empty">' + icon("clock") + "<p>正在读取预览…</p></div>";
+  } else if (node.previewError) {
+    body = '<div class="preview-empty">' + icon("alert") + "<p>预览失败</p><small>" +
+      esc(node.previewError) + '</small><button class="btn small" data-action="preview-retry">重试</button></div>';
+  } else if (node.preview) {
+    const preview = node.preview;
+    if (preview.kind === "text") {
+      body = '<pre class="preview-text">' + esc(preview.content || "") + "</pre>" +
+        (preview.encoding ? '<p class="preview-note">按 ' + esc(encodingLabel(preview.encoding)) + " 解码</p>" : "") +
+        (preview.truncated ? '<p class="preview-note">内容过大，已截断显示前 256 KiB</p>' : "");
+    } else if (preview.kind === "image") {
+      const mime = preview.mime || "image/png";
+      body = '<div class="preview-image"><img class="preview-img" alt="' + esc(preview.name || node.name) +
+        '" src="data:' + esc(mime) + ";base64," + esc(preview.content || "") + '">' +
+        (preview.truncated ? "<small>图片较大，仅预览前 256 KiB，可能显示不全</small>" : "") + "</div>";
+    } else {
+      body = '<div class="preview-empty">' + icon("image") + "<p>二进制文件</p><small>" +
+        esc(preview.mime || "application/octet-stream") + " · " +
+        fileSizeLabel(preview.size ?? node.size) + "</small></div>";
+    }
+  }
+  return '<div class="preview-pane">' + head + body + "</div>";
 }
 
 function filesCard(s: AppState, archive: ArchiveItem): string {
   const selected = s.fileSelection.length;
-  const total = allFileIds(archive).length;
-  const body = '<div class="files-body' + (s.previewOpen ? "" : " solo") + '">' +
-    '<div class="tree">' + treeRows(archive.files, 0, s.previewEntryId) + "</div>" +
-    (s.previewOpen ? previewPane(s, archive) : "") + "</div>";
+  let body: string;
+  if (archive.loading && !archive.loaded) {
+    body = '<div class="tree-state">' + icon("clock") + "<span>正在读取包内文件…</span></div>";
+  } else if (archive.error && !archive.loaded) {
+    body = '<div class="tree-state error">' + icon("alert") + "<span>" + esc(archive.error) +
+      '</span><button class="btn small" data-action="archive-retry" data-id="' + esc(archive.id) + '">重试</button></div>';
+  } else if (!archive.files.length) {
+    body = '<div class="tree-state">' + icon("info") + "<span>这个包是空的，或条目尚未读取</span></div>";
+  } else {
+    body = '<div class="files-body' + (s.previewOpen ? "" : " solo") + '">' +
+      '<div class="tree">' + treeRows(archive.files, 0, s.previewEntryId) + "</div>" +
+      (s.previewOpen ? previewPane(s, archive) : "") + "</div>";
+  }
   return '<section class="card files-card">' +
     '<div class="files-bar">' +
     '<div class="files-title">' + icon("folder") + "<b>包内文件</b>" +
-    '<span class="muted">' + total + " 项</span>" +
-    '<span class="selcount">已选 ' + selected + "</span></div>" +
+    '<span class="muted">' + archive.itemCount + " 项</span>" +
+    (archive.loaded ? '<span class="selcount">已选 ' + selected + "</span>" : "") + "</div>" +
     '<div class="files-actions">' +
     '<button class="btn small ghost" data-action="files-all">全选</button>' +
     '<button class="btn small ghost" data-action="files-invert">反选</button>' +
@@ -147,7 +204,8 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     encodingChoices.map((value) => '<option value="' + value + '"' + (encoding === value ? " selected" : "") + ">" +
       esc(encodingLabel(value)) + "</option>").join("");
   const destInput = s.extract.destMode === "custom"
-    ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">'
+    ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">' +
+      '<button class="btn small" data-action="pick-dest">选择…</button>'
     : '<span class="hint">单根包自动落到包旁，非单根落到 &lt;包名&gt;/</span>';
   return '<section class="card options">' +
     '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +
@@ -182,10 +240,10 @@ function startBar(s: AppState, current: ArchiveItem | undefined): string {
   const destText = s.extract.destMode === "here" ? "各包所在目录" : (s.extract.dest || "指定目录");
   return '<div class="startbar">' +
     '<div class="start-summary"><b>' + (batch.length ? "待解压 " + batch.length + " 个" : "先勾选要解压的包") + "</b>" +
-    "<span>并发 " + s.prefs.maxConcurrent + " · " + esc(destText) + "</span></div>" +
+    "<span>并发 " + s.concurrency + " · " + esc(destText) + "</span></div>" +
     '<span class="grow"></span>' +
     '<button class="btn primary lg" data-action="start-extract"' + (batch.length ? "" : " disabled") + ">" +
-    icon("play") + "开始解压</button></div>";
+    icon("play") + "开始解压" + (batch.length ? "（" + batch.length + "）" : "") + "</button></div>";
 }
 
 function workPanel(s: AppState, current: ArchiveItem | undefined): string {

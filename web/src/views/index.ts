@@ -2,6 +2,7 @@ import type { AppState, Route } from "../types";
 import { esc, icon } from "../ui";
 import { renderExtract } from "./extract";
 import { renderCompress } from "./compress";
+import { renderPasswordPrompt, renderPicker } from "./modals";
 import { renderQueue } from "./queue";
 import { renderSettings } from "./settings";
 
@@ -50,8 +51,7 @@ export function renderApp(s: AppState): string {
   const toast = s.toast ? '<div class="toast" role="status">' + esc(s.toast) + "</div>" : "";
   return '<div class="app">' + appbar(s) +
     '<main class="main">' + renderView(s) + "</main>" +
-    tabbar(s) + toast +
-    '<input id="archive-picker" type="file" multiple hidden accept=".7z,.zip,.rar,.tar,.gz,.bz2,.xz,.zst,.lz4,.br,.001,.z01,.r00,.part1">' +
+    tabbar(s) + toast + renderPicker(s) + renderPasswordPrompt(s) +
     '<input id="compress-picker" type="file" multiple hidden>' +
     "</div>";
 }
