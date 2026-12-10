@@ -52,6 +52,5 @@ export function renderApp(s: AppState): string {
   return '<div class="app">' + appbar(s) +
     '<main class="main">' + renderView(s) + "</main>" +
     tabbar(s) + toast + renderPicker(s) + renderPasswordPrompt(s) +
-    '<input id="compress-picker" type="file" multiple hidden>' +
     "</div>";
 }

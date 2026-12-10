@@ -1,6 +1,6 @@
 import type {
   ArchiveEntry, ArchiveItem, Bootstrap, CompressState, EntriesPage, FileNode, FsEntry, Job,
-  Prefs, PreviewData, ScanPackage, VaultEntry
+  Prefs, PreviewData, ScanPackage, VaultEntry, VaultExport, VaultImportResult
 } from "./types";
 
 const MB = 1024 * 1024;
@@ -120,11 +120,11 @@ const jobs: Job[] = [
     name: "加密备份.7z", source: ["/vol2/备份/加密备份.7z.001"], dest: null, order: 2,
     progress: null, currentFile: null, attempts: 1, error: null, warnings: [],
     volumes: { isVolume: true, first: 1, total: 3, missing: [] },
-    passwordTried: 12, deleted: [], createdAt: ago(6), startedAt: ago(5), endedAt: null,
+    passwordTried: 12, passwordConflict: true, deleted: [], createdAt: ago(6), startedAt: ago(5), endedAt: null,
     log: ["密码库尝试 12 条", "等待手动输入"]
   },
   {
-    id: "job-203", kind: "compress", state: "done", phase: "done",
+    id: "job-203", kind: "compress", state: "done", phase: null,
     name: "设计稿.zip", source: ["/vol1/设计/首页.psd", "/vol1/设计/图标.svg"], dest: "/vol1/下载/设计稿.zip", order: 3,
     progress: { percent: 100, bytesDone: 640 * MB, bytesTotal: 640 * MB, speedBps: 0, etaSec: 0 },
     currentFile: null, attempts: 1, error: null, warnings: [],
@@ -141,7 +141,7 @@ const jobs: Job[] = [
     log: ["解压到 67% 时 zlib 校验失败", "已删除临时目录"]
   },
   {
-    id: "job-205", kind: "compress", state: "queued", phase: "queued",
+    id: "job-205", kind: "compress", state: "queued", phase: null,
     name: "项目文档.tar.zst", source: ["/vol1/项目/docs"], dest: "/vol1/下载/项目文档.tar.zst", order: 5,
     progress: null, currentFile: null, attempts: 0, error: null, warnings: [],
     volumes: null, passwordTried: 0, deleted: [], createdAt: ago(2), startedAt: null, endedAt: null,
@@ -199,7 +199,7 @@ function withEntryIds(archive: ArchiveItem): ArchiveItem {
 
 export function mockBootstrap(): Bootstrap {
   return clone({
-    inbox: db.inbox.map(withEntryIds), jobs: db.jobs, vault: db.vault, prefs: db.prefs,
+    inbox: db.inbox.map(withEntryIds), jobs: mockListJobs(), vault: db.vault, prefs: db.prefs,
     context: db.context, concurrency
   });
 }
@@ -252,7 +252,7 @@ export function mockCreateCompressJob(input: CompressState): Job {
     id: "job-" + (Date.now() + order),
     kind: "compress",
     state: "queued",
-    phase: "queued",
+    phase: null,
     name: name + "." + input.format,
     source: [...input.sources],
     dest: input.dest + "/" + name + "." + input.format,
@@ -280,7 +280,7 @@ export function mockCancelJob(id: string): Job | null {
   job.state = "cancelled";
   job.phase = "cancelled";
   job.endedAt = new Date().toISOString();
-  job.log.push("用户取消");
+  job.log?.push("用户取消");
   return clone(job);
 }
 
@@ -293,7 +293,7 @@ export function mockRetryJob(id: string): Job | null {
   job.error = null;
   job.progress = null;
   job.endedAt = null;
-  job.log.push("重新排队");
+  job.log?.push("重新排队");
   return clone(job);
 }
 
@@ -324,6 +324,123 @@ export function mockDeleteVault(id: string): boolean {
   return db.vault.length !== before;
 }
 
+export function mockListVault(): VaultEntry[] {
+  return clone(db.vault);
+}
+
+export function mockExportVault(): VaultExport {
+  return clone({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries: db.vault
+  });
+}
+
+interface ImportRow {
+  name: string;
+  password: string;
+  tags?: string[];
+  note?: string;
+}
+
+function importRows(text: string, fileName: string): ImportRow[] {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".json")) {
+    const parsed = JSON.parse(text) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : (parsed && typeof parsed === "object" && Array.isArray((parsed as { entries?: unknown }).entries)
+        ? (parsed as { entries: unknown[] }).entries
+        : []);
+    return list
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+      .map((item) => ({
+        name: String(item.name ?? "").trim(),
+        password: String(item.password ?? ""),
+        tags: Array.isArray(item.tags) ? item.tags.map(String) : [],
+        note: String(item.note ?? "")
+      }));
+  }
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lower.endsWith(".csv")) {
+    const [header, ...body] = lines;
+    const cols = header.split(",").map((cell) => cell.trim().toLowerCase());
+    const nameAt = cols.indexOf("name");
+    const passAt = cols.indexOf("password");
+    if (nameAt < 0) throw new Error("CSV 缺少 name 列");
+    return body.map((line) => {
+      const cells = line.split(",");
+      return {
+        name: (cells[nameAt] || "").trim(),
+        password: passAt >= 0 ? cells[passAt] || "" : ""
+      };
+    });
+  }
+  return lines
+    .filter((line) => !line.startsWith("#"))
+    .map((line) => {
+      const at = line.indexOf("\t") >= 0 ? line.indexOf("\t") : line.indexOf(":");
+      return at >= 0
+        ? { name: line.slice(0, at).trim(), password: line.slice(at + 1) }
+        : { name: line, password: "" };
+    });
+}
+
+export function mockImportVault(text: string, fileName: string, overwrite: boolean): VaultImportResult {
+  const rows = importRows(text, fileName).filter((row) => row.name);
+  const result: VaultImportResult = { total: rows.length, imported: 0, overwritten: 0, skipped: 0 };
+  for (const row of rows) {
+    const existing = db.vault.find((entry) => entry.name === row.name);
+    if (!existing) {
+      db.vault.push({
+        id: "vault-" + Date.now() + "-" + db.vault.length,
+        name: row.name,
+        password: row.password,
+        tags: row.tags || [],
+        note: row.note || "",
+        createdAt: new Date().toISOString(),
+        lastUsedAt: null,
+        source: "import"
+      });
+      result.imported += 1;
+      continue;
+    }
+    if (existing.password === row.password) {
+      result.skipped += 1;
+      continue;
+    }
+    if (overwrite) {
+      existing.password = row.password;
+      result.overwritten += 1;
+    } else {
+      result.skipped += 1;
+      result.conflicts = [...(result.conflicts || []), { name: row.name, index: 0 }];
+    }
+  }
+  return result;
+}
+
+export function mockListJobs(): Job[] {
+  const active = (job: Job) => ["queued", "running", "waiting_password", "cancelling"].includes(job.state);
+  const sorted = [...db.jobs].sort((a, b) => {
+    const aActive = active(a);
+    if (aActive !== active(b)) return aActive ? -1 : 1;
+    if (aActive) return a.order - b.order || (a.id < b.id ? -1 : 1);
+    const aEnd = a.endedAt ? Date.parse(a.endedAt) : 0;
+    const bEnd = b.endedAt ? Date.parse(b.endedAt) : 0;
+    return bEnd - aEnd || (a.id < b.id ? -1 : 1);
+  });
+  return clone(sorted);
+}
+
+export function mockReorderJobs(order: string[]): Job[] {
+  order.forEach((id, index) => {
+    const job = db.jobs.find((item) => item.id === id);
+    if (job) job.order = index + 1;
+  });
+  return mockListJobs();
+}
+
 export function mockUpdatePrefs(patch: Partial<Prefs>): Prefs {
   Object.assign(db.prefs, patch);
   return clone(db.prefs);
@@ -335,7 +452,7 @@ export function mockJobPassword(id: string): Job | null {
   job.state = "queued";
   job.phase = "queued";
   job.passwordTried += 1;
-  job.log.push("已提交手动密码，重新排队");
+  job.log?.push("已提交手动密码，重新排队");
   return clone(job);
 }
 
@@ -417,6 +534,7 @@ export function mockPreview(path: string, entryId: number): PreviewData {
 export function mockListDir(path: string): { path: string; entries: FsEntry[] } {
   const root = path.replace(/\/+$/, "") || "/";
   const dirs: FsEntry[] = [];
+  const files: FsEntry[] = [];
   if (root === "/") {
     dirs.push(
       { name: "vol1", path: "/vol1", isDir: true, size: 0, modified: "" },
@@ -428,14 +546,22 @@ export function mockListDir(path: string): { path: string; entries: FsEntry[] } 
       { name: "下载", path: "/vol1/下载", isDir: true, size: 0, modified: "" },
       { name: "文档", path: "/vol1/文档", isDir: true, size: 0, modified: "" }
     );
+  } else if (root === "/vol1/照片") {
+    dirs.push({ name: "2026 旅行", path: "/vol1/照片/2026 旅行", isDir: true, size: 0, modified: "" });
+    files.push(
+      { name: "IMG_0001.jpg", path: "/vol1/照片/IMG_0001.jpg", isDir: false, size: 4.2 * MB, modified: "" },
+      { name: "IMG_0002.jpg", path: "/vol1/照片/IMG_0002.jpg", isDir: false, size: 3.8 * MB, modified: "" }
+    );
+  } else if (root === "/vol1/文档") {
+    files.push({ name: "行程.txt", path: "/vol1/文档/行程.txt", isDir: false, size: 2.1 * 1024, modified: "" });
   }
-  const files: FsEntry[] = db.inbox
+  files.push(...db.inbox
     .filter((archive) => archive.path.startsWith(root === "/" ? "/" : root + "/"))
     .filter((archive) => !archive.path.slice(root === "/" ? 1 : root.length + 1).includes("/"))
     .map((archive) => ({
       name: archive.name, path: archive.path, isDir: false,
       size: archive.sizeBytes, modified: new Date().toISOString()
-    }));
+    })));
   return { path: root, entries: [...dirs, ...files] };
 }
 

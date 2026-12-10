@@ -59,7 +59,12 @@ function vaultCard(s: AppState): string {
     '<input type="text" name="name" placeholder="名称，如 家里 NAS" autocomplete="off">' +
     '<input type="password" name="password" placeholder="密码" autocomplete="new-password">' +
     '<button class="btn small" type="submit">' + icon("plus") + "新增</button></form>" +
-    '<p class="tiny">解压时密码经 stdin 传给引擎；界面默认只显示掩码。</p>' +
+    '<div class="vault-tools">' +
+    '<label class="btn small ghost" for="vault-import">' + icon("plus") + "导入 JSON/CSV/TXT</label>" +
+    '<input id="vault-import" type="file" accept=".json,.csv,.txt" hidden>' +
+    '<button class="btn small ghost" data-action="vault-export">导出 JSON</button>' +
+    "</div>" +
+    '<p class="tiny">解压时密码经 stdin 传给引擎；界面默认只显示掩码。导出文件包含明文密码。</p>' +
     "</section>";
 }
 
@@ -94,6 +99,10 @@ function dataCard(s: AppState): string {
     "</div>" +
     '<div class="settings-row"><div class="settings-copy"><b>清空已完成</b><small>只删记录，不动磁盘文件</small></div>' +
     '<button class="btn small ghost" data-action="clear-finished">' + icon("trash") + "清空</button></div>" +
+    (s.context.isAdmin ? '<div class="settings-row"><div class="settings-copy"><b>清空全部历史</b><small>管理员操作，清理所有用户的已结束任务记录</small></div>' +
+      '<button class="btn small ghost" data-action="clear-finished-all">' + icon("trash") + "清空全部</button></div>" : "") +
+    '<div class="settings-row"><div class="settings-copy"><b>诊断信息</b><small>版本、运行环境、状态快照与不脱敏日志</small></div>' +
+    '<button class="btn small ghost" data-action="download-diagnostics">' + icon("fileText") + "下载</button></div>" +
     '<div class="settings-row"><div class="settings-copy"><b>开发 Mock</b><small>' +
     (s.mock ? "当前显示演示数据" : "当前连接真实 API") + "</small></div>" +
     '<button class="btn small" data-action="toggle-mock">' + (s.mock ? "切换到真实 API" : "切换到 Mock") + "</button></div>" +
@@ -104,9 +113,18 @@ function updateCard(s: AppState): string {
   if (!s.context.isAdmin) return "";
   return '<section class="card settings-card">' +
     '<div class="card-h"><div><b>热更新</b></div><span class="badge soft">仅管理员</span></div>' +
-    '<div class="form-row"><label>更新包</label><input type="file" accept=".fpk" disabled></div>' +
-    '<div class="form-row"><label>SHA-256</label><input type="text" placeholder="粘贴校验值" disabled></div>' +
-    '<p class="tiny">热更新入口在 T17 接入；骨架先保留位置，不执行任何文件操作。</p></section>';
+    '<form data-form="admin-update">' +
+    '<div class="form-row"><label>更新包</label><input type="file" name="file" accept=".zip,.bin,application/zip,application/octet-stream"></div>' +
+    '<div class="form-row"><label>SHA-256</label><input type="text" name="sha256" placeholder="可选，粘贴校验值" autocomplete="off"></div>' +
+    '<div class="form-row"><label></label><div class="update-actions">' +
+    '<button class="btn small primary" type="submit">上传并更新</button>' +
+    '<button class="btn small ghost" type="button" disabled title="随 T15 接入">切换到上一版</button></div></div>' +
+    "</form>" +
+    '<div class="kv-list">' +
+    '<div><span>当前版本</span><b>v' + esc(s.context.version.app) + "</b></div>" +
+    '<div><span>回滚状态</span><b>暂无回滚记录</b></div>' +
+    "</div>" +
+    '<p class="tiny">上传 zip 或二进制，最大 200MB；有运行中的任务时会等其结束后再切换。服务端接口随 T15 接入。</p></section>';
 }
 
 export function renderSettings(s: AppState): string {

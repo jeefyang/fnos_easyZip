@@ -42,7 +42,8 @@ function passwordBlock(job: Job): string {
   return '<form class="job-password" data-form="job-password" data-id="' + esc(job.id) + '">' +
     '<input type="password" name="password" placeholder="输入密码，回车继续" autocomplete="off">' +
     '<button class="btn small primary" type="submit">继续</button>' +
-    '<span class="muted">已尝试 ' + job.passwordTried + " 条</span></form>";
+    '<span class="muted">已尝试 ' + job.passwordTried + " 条</span>" +
+    (job.passwordConflict ? '<span class="field-hint">密码或数据错误</span>' : "") + "</form>";
 }
 
 function detailsBlock(job: Job): string {
@@ -56,7 +57,8 @@ function detailsBlock(job: Job): string {
     "</div>" +
     (job.volumes ? '<div class="detail-line">卷组 ' + job.volumes.first + "/" + job.volumes.total +
       (job.volumes.missing.length ? " · 缺 " + job.volumes.missing.join(", ") + " 卷" : " · 分卷齐全") + "</div>" : "") +
-    '<pre class="job-log">' + esc(job.log.join("\n")) + "</pre></div>";
+    (job.log && job.log.length ? '<pre class="job-log">' + esc(job.log.join("\n")) + "</pre>" : "") +
+    "</div>";
 }
 
 function jobCard(s: AppState, job: Job): string {
@@ -67,8 +69,12 @@ function jobCard(s: AppState, job: Job): string {
   const volume = job.volumes
     ? '<span class="badge soft">卷组 ' + job.volumes.first + "/" + job.volumes.total + "</span>"
     : "";
-  return '<article class="job-card">' +
-    '<div class="job-icon ' + job.kind + '">' + icon(job.kind === "extract" ? "archive" : "compress") + "</div>" +
+  const reorderable = job.state === "queued" || job.state === "waiting_password";
+  return '<article class="job-card' + (reorderable ? " reorderable" : "") + '" data-job-id="' + esc(job.id) + '"' +
+    (reorderable ? ' data-reorder="1"' : "") + ">" +
+    '<div class="job-icon ' + job.kind + (reorderable ? " drag-handle" : "") + '"' +
+    (reorderable ? ' draggable="true" title="拖动调整顺序"' : "") + ">" +
+    icon(job.kind === "extract" ? "archive" : "compress") + "</div>" +
     '<div class="job-main">' +
     '<div class="job-top"><div class="job-name">' + esc(job.name) + "</div>" +
     '<span class="job-state ' + meta.cls + '">' + meta.label + "</span>" +
@@ -112,5 +118,7 @@ export function renderQueue(s: AppState): string {
       '<button class="chip' + (s.queueFilter === filter.key ? " on" : "") + '" data-action="queue-filter" data-filter="' +
       filter.key + '">' + filter.label + '<span>' + counts[filter.key] + "</span></button>").join("") + "</div>" +
     '<div class="job-list">' + (jobs.length ? jobs.map((job) => jobCard(s, job)).join("") :
-      '<div class="empty compact"><h2>没有任务</h2><p>解压或压缩后会在这里排队。</p></div>') + "</div></div>";
+      '<div class="empty compact"><h2>没有任务</h2><p>解压或压缩后会在这里排队。</p></div>') + "</div>" +
+    (s.jobsCursor ? '<div class="job-more"><button class="btn small ghost" data-action="load-more-jobs">' +
+      icon("chevronDown") + "加载更多历史</button></div>" : "") + "</div>";
 }

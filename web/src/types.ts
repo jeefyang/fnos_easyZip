@@ -122,11 +122,12 @@ export interface Job {
   warnings: { code: string; message: string }[];
   volumes?: JobVolumeState | null;
   passwordTried: number;
+  passwordConflict?: boolean;
   deleted: string[];
   createdAt: string;
   startedAt?: string | null;
   endedAt?: string | null;
-  log: string[];
+  log?: string[];
 }
 
 export interface VaultEntry {
@@ -138,6 +139,31 @@ export interface VaultEntry {
   createdAt: string;
   lastUsedAt?: string | null;
   source: string;
+}
+
+export interface VaultImportConflict {
+  name: string;
+  index: number;
+}
+
+export interface VaultImportInvalid {
+  index: number;
+  reason: string;
+}
+
+export interface VaultImportResult {
+  total: number;
+  imported: number;
+  overwritten: number;
+  skipped: number;
+  conflicts?: VaultImportConflict[];
+  invalid?: VaultImportInvalid[];
+}
+
+export interface VaultExport {
+  version: number;
+  exportedAt: string;
+  entries: VaultEntry[];
 }
 
 export interface Prefs {
@@ -186,10 +212,18 @@ export interface EntriesPage {
   fingerprint?: string;
 }
 
+export type PickerPurpose =
+  | "archive"
+  | "scan"
+  | "compress-files"
+  | "compress-folder"
+  | "dest-extract"
+  | "dest-compress";
+
 export interface PickerState {
   open: boolean;
   mode: "file" | "folder";
-  purpose: "add" | "dest";
+  purpose: PickerPurpose;
   path: string;
   entries: FsEntry[];
   loading: boolean;
@@ -249,6 +283,7 @@ export interface AppState extends Bootstrap {
   previewLoading: boolean;
   fileSelection: string[];
   queueFilter: JobFilter;
+  jobsCursor: string | null;
   detailJobId: string | null;
   revealedVaultIds: string[];
   toast: string | null;

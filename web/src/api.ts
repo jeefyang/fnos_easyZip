@@ -1,12 +1,13 @@
 import type {
   ArchiveItem, Bootstrap, CompressState, EntriesPage, ExtractDefaults, FsEntry, Job, Prefs,
-  PreviewData, ScanPackage, VaultEntry
+  PreviewData, ScanPackage, VaultEntry, VaultExport, VaultImportResult
 } from "./types";
 import { PREVIEW_MAX_BYTES } from "./types";
 import {
   mockAddVault, mockBootstrap, mockCancelJob, mockClearFinished,
-  mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEntries, mockJobPassword,
-  mockListDir, mockPreview, mockRetryJob, mockScanFolder, mockUpdatePrefs
+  mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEntries, mockExportVault,
+  mockImportVault, mockJobPassword, mockListJobs, mockListDir, mockListVault, mockPreview,
+  mockReorderJobs, mockRetryJob, mockScanFolder, mockUpdatePrefs
 } from "./mock";
 
 let mockMode = true;
@@ -38,10 +39,11 @@ interface Envelope<T> {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(path, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(isForm ? {} : { "Content-Type": "application/json" }),
       ...(init?.headers || {})
     }
   });
@@ -132,19 +134,32 @@ export async function createExtractJobs(archives: ArchiveItem[], extract: Extrac
   };
 }
 
+function splitBytes(value: string): number {
+  const match = /^(\d+)\s*(MB|GB)$/i.exec(value.trim());
+  if (!match) return 0;
+  const size = Number(match[1]);
+  return size * (match[2].toUpperCase() === "GB" ? 1024 * 1024 * 1024 : 1024 * 1024);
+}
+
+function joinPath(dir: string, name: string): string {
+  return dir.replace(/[\\/]+$/, "") + "/" + name;
+}
+
 export async function createCompressJob(input: CompressState): Promise<Job> {
   if (mockMode) return mockCreateCompressJob(input);
+  const name = input.name.trim();
+  const dest = joinPath(input.dest, name + "." + input.format);
   const data = await request<{ job?: Job; jobs?: Job[] }>("/api/jobs", {
     method: "POST",
     body: JSON.stringify({
       kind: "compress",
       sources: input.sources,
-      dest: input.dest,
+      dest,
       format: input.format,
       level: input.level,
       password: input.password,
-      splitSize: input.split === "0" ? "" : input.split,
-      method: input.solid ? "solid" : "normal",
+      splitSize: splitBytes(input.split),
+      method: "",
       solid: input.solid,
       dictionary: input.dictionary,
       testAfter: input.testAfter,
@@ -154,6 +169,27 @@ export async function createCompressJob(input: CompressState): Promise<Job> {
   const job = data.job ?? data.jobs?.[0];
   if (!job) throw new ApiError("EMPTY_RESPONSE", "服务端没有返回任务");
   return job;
+}
+
+export interface JobPage {
+  jobs: Job[];
+  nextCursor: string | null;
+}
+
+export async function listJobs(cursor = ""): Promise<JobPage> {
+  if (mockMode) return { jobs: mockListJobs(), nextCursor: null };
+  const query = "/api/jobs?limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+  const data = await request<{ jobs?: Job[]; nextCursor?: string | null }>(query);
+  return { jobs: arrayOf<Job>(data, "jobs"), nextCursor: data.nextCursor || null };
+}
+
+export async function reorderJobs(order: string[]): Promise<Job[]> {
+  if (mockMode) return mockReorderJobs(order);
+  const data = await request<{ jobs?: Job[] }>("/api/jobs/reorder", {
+    method: "POST",
+    body: JSON.stringify({ order })
+  });
+  return arrayOf<Job>(data, "jobs");
 }
 
 export async function cancelJob(id: string): Promise<Job | null> {
@@ -168,15 +204,19 @@ export async function retryJob(id: string): Promise<Job | null> {
 
 export async function submitJobPassword(id: string, password: string): Promise<Job | null> {
   if (mockMode) return mockJobPassword(id);
-  return request<Job>("/api/jobs/" + encodeURIComponent(id) + "/password", {
+  const data = await request<{ jobs?: Job[] }>("/api/jobs/password", {
     method: "POST",
-    body: JSON.stringify({ password })
+    body: JSON.stringify({ jobIds: [id], password, save: false })
   });
+  return data.jobs?.[0] ?? null;
 }
 
-export async function clearFinished(): Promise<number> {
+export async function clearFinished(scope: "mine" | "all" = "mine"): Promise<number> {
   if (mockMode) return mockClearFinished();
-  const data = await request<{ removed?: number }>("/api/jobs/clear-finished", { method: "POST", body: "{}" });
+  const data = await request<{ removed?: number }>("/api/jobs/clear-finished", {
+    method: "POST",
+    body: JSON.stringify({ scope })
+  });
   return data.removed ?? 0;
 }
 
@@ -251,11 +291,64 @@ export async function rememberEncoding(fingerprint: string, encoding: string): P
 
 export async function addVaultEntry(name: string, password: string): Promise<VaultEntry> {
   if (mockMode) return mockAddVault(name, password);
-  return request<VaultEntry>("/api/vault", { method: "POST", body: JSON.stringify({ name, password }) });
+  const data = await request<{ entry?: VaultEntry }>("/api/vault", {
+    method: "POST",
+    body: JSON.stringify({ name, password })
+  });
+  if (!data.entry) throw new Error("服务端没有返回条目");
+  return data.entry;
 }
 
 export async function deleteVaultEntry(id: string): Promise<boolean> {
   if (mockMode) return mockDeleteVault(id);
   await request<unknown>("/api/vault/" + encodeURIComponent(id), { method: "DELETE" });
   return true;
+}
+
+export async function loadVault(): Promise<VaultEntry[]> {
+  if (mockMode) return mockListVault();
+  const data = await request<unknown>("/api/vault");
+  return arrayOf<VaultEntry>(data, "entries");
+}
+
+export async function importVault(file: File, overwrite: boolean): Promise<VaultImportResult> {
+  if (mockMode) return mockImportVault(await file.text(), file.name, overwrite);
+  const form = new FormData();
+  form.append("file", file);
+  form.append("overwrite", overwrite ? "1" : "0");
+  return request<VaultImportResult>("/api/vault/import", { method: "POST", body: form });
+}
+
+export async function exportVault(): Promise<VaultExport> {
+  if (mockMode) return mockExportVault();
+  return request<VaultExport>("/api/vault/export");
+}
+
+export interface UpdateResult {
+  version?: string;
+  rolledBack?: boolean;
+  message?: string;
+}
+
+export async function uploadUpdate(file: File, sha256: string): Promise<UpdateResult> {
+  const form = new FormData();
+  form.append("file", file);
+  if (sha256.trim()) form.append("sha256", sha256.trim());
+  return request<UpdateResult>("/api/admin/update", { method: "POST", body: form });
+}
+
+export async function fetchDiagnostics(): Promise<string> {
+  if (mockMode) {
+    return JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      version: "0.1.0-dev",
+      mock: true
+    }, null, 2);
+  }
+  const response = await fetch("/api/diagnostics");
+  const payload = (await response.json().catch(() => null)) as Envelope<unknown> | null;
+  if (!response.ok || payload?.ok === false) {
+    throw new ApiError(payload?.error?.code || "HTTP_" + response.status, payload?.error?.message || "读取诊断信息失败");
+  }
+  return JSON.stringify(payload?.data ?? payload, null, 2);
 }
