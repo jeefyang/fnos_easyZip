@@ -14,6 +14,35 @@ param(
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+# CHANGELOG.md 的条目会渲染进 fpk manifest 的 desc：最新在前，便于安装界面直接看到每次更新。
+function Convert-ChangelogInline([string]$Text) {
+  $escaped = [System.Net.WebUtility]::HtmlEncode($Text)
+  $escaped = [regex]::Replace($escaped, '`([^`]+)`', '<code>$1</code>')
+  return [regex]::Replace($escaped, '\*\*([^*]+)\*\*', '<strong>$1</strong>')
+}
+
+function Convert-ChangelogToDesc([string]$Text) {
+  $lines = $Text -split "\r?\n"
+  $items = New-Object System.Collections.Generic.List[string]
+  $entries = 0
+  foreach ($raw in $lines) {
+    $line = $raw.Trim()
+    if ($line -match '^##\s+(.+)$') {
+      if ($entries -gt 0) { $items.Add('<br/>') }
+      $entries++
+      $title = $Matches[1].Trim()
+      $items.Add('<strong>v' + (Convert-ChangelogInline -Text $title) + '</strong><br/>')
+      continue
+    }
+    if ($line -match '^[-*]\s+(.+)$') {
+      $body = $Matches[1].Trim()
+      $items.Add('• ' + (Convert-ChangelogInline -Text $body) + '<br/>')
+    }
+  }
+  if ($entries -eq 0) { throw "CHANGELOG.md 没有以 ## <版本> 开头的条目" }
+  return '<div><strong>智能解压 · 更新记录（最新在前）</strong><br/>' + [string]::Join('', $items) + '</div>'
+}
+
 $root = Split-Path -Parent $PSScriptRoot          # server/
 $repo = Split-Path -Parent $root                  # 仓库根
 if (-not $Fnpack) { $Fnpack = Join-Path $repo ".tools\fnpack\fnpack.exe" }
@@ -29,6 +58,17 @@ if (-not $Version) {
   if (-not $m.Success) { throw "manifest 缺少 version" }
   $Version = $m.Groups[1].Value
 }
+
+$changelogPath = Join-Path $repo "CHANGELOG.md"
+if (-not (Test-Path $changelogPath)) { throw "缺少 CHANGELOG.md；每次打包前先补变更记录" }
+$changelogText = Get-Content -Raw -LiteralPath $changelogPath -Encoding UTF8
+$topEntry = [regex]::Match($changelogText, '(?m)^##\s+v?([0-9]+(?:\.[0-9]+)*)')
+if (-not $topEntry.Success) { throw "CHANGELOG.md 缺少 ## <版本> - <日期> 条目" }
+if ($topEntry.Groups[1].Value -ne $Version) {
+  throw ("CHANGELOG.md 最新条目是 {0}，manifest version 是 {1}；先统一版本号再打包" -f $topEntry.Groups[1].Value, $Version)
+}
+$changelogDesc = Convert-ChangelogToDesc $changelogText
+Write-Host "  CHANGELOG.md 最新条目 v$Version，已渲染进安装描述"
 
 # ---------- 1. vendor 校验
 if (-not $SkipVendorCheck) {
@@ -100,6 +140,10 @@ $stagedManifest = Join-Path $stage "manifest"
 $text = [IO.File]::ReadAllText($stagedManifest)
 $text = $text -replace '(?m)^platform\s*=.*$', 'platform              = x86'
 $text = $text -replace '(?m)^version\s*=.*$', ("version               = " + $Version)
+if ($text -notmatch '(?m)^desc\s*=') { throw "manifest 缺少 desc" }
+# desc 含 HTML 与中文，用 MatchEvaluator 注入，避免 $ 被当成替换组引用。
+$descLine = "desc                  = " + $changelogDesc
+$text = [regex]::Replace($text, '(?m)^desc\s*=.*$', [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $descLine })
 [IO.File]::WriteAllText($stagedManifest, $text, (New-Object System.Text.UTF8Encoding($false)))
 
 $bashisms = @(
