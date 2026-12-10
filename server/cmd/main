@@ -75,8 +75,12 @@ is_running() {
 
 start_app() {
   if is_running; then
-    diag "already running"
-    return 0
+    if [ -S "$SOCK" ] && "$BIN" --socket "$SOCK" --healthcheck >/dev/null 2>&1; then
+      diag "already running"
+      return 0
+    fi
+    diag "pid alive but healthz failed; restarting"
+    stop_app
   fi
   [ -S "$SOCK" ] && rm -f "$SOCK"
   log_msg "Starting easyzip... bin=$BIN www=${WWW:-none} var=$VAR"
@@ -101,6 +105,7 @@ start_app() {
   diag "ERROR healthz not ready in 10s; log tail: $(tail -n 5 "$LOG_FILE" 2>/dev/null | tr '\n' ';')"
   log_msg "ERROR: healthz not ready after 10s"
   fail_msg "healthz not ready after 10s (see $LOG_FILE)"
+  stop_app
   return 1
 }
 

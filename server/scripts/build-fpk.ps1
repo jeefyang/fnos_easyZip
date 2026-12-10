@@ -91,7 +91,9 @@ try {
 
 # ---------- 5. manifest 平台防御与生命周期脚本检查
 $stagedManifest = Join-Path $stage "manifest"
-$text = [IO.File]::ReadAllText($stagedManifest) -replace '(?m)^platform\s*=.*$', 'platform              = x86'
+$text = [IO.File]::ReadAllText($stagedManifest)
+$text = $text -replace '(?m)^platform\s*=.*$', 'platform              = x86'
+$text = $text -replace '(?m)^version\s*=.*$', ("version               = " + $Version)
 [IO.File]::WriteAllText($stagedManifest, $text, (New-Object System.Text.UTF8Encoding($false)))
 
 $bashisms = @(

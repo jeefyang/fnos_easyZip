@@ -23,7 +23,7 @@
       "fileTypes": [
         "001", "7z", "zip", "rar", "tar", "tgz", "tbz", "tbz2", "txz",
         "gz", "bz2", "xz", "zst", "tzst", "lz4", "tlz4", "br", "tbr",
-        "cab", "iso", "arj", "lzh", "lha"
+        "cab", "iso", "arj", "lzh", "lha", "cpio", "wim", "rpm", "deb", "xar"
       ]
     }
   }

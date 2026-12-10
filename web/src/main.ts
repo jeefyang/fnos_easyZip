@@ -222,6 +222,46 @@ function archiveFromScan(pkg: ScanPackage): ArchiveItem {
   return newArchive(pkg.path, pkg.size, pkg.isVolume ? { first: 1, total: pkg.total } : undefined, pkg.name);
 }
 
+function packageStem(path: string): string {
+  let base = fileBase(path);
+  for (let i = 0; i < 3; i++) {
+    const next = base
+      .replace(/\.(part\d+\.rar|[rz]\d{2}|\d{3})$/i, "")
+      .replace(/\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|tlz4|br|tbr)$/i, "");
+    if (next === base) break;
+    base = next;
+  }
+  return base;
+}
+
+// 文件管理器“用智能解压打开”会带 ?path=；扫所在目录后按包名主干归组入箱。
+async function openRequestedFile(): Promise<void> {
+  const requested = new URLSearchParams(window.location.search).get("path");
+  if (!requested) return;
+  window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+  const path = requested.replace(/\/+$/, "");
+  const slash = path.lastIndexOf("/");
+  if (slash <= 0) return;
+  const dir = path.slice(0, slash) || "/";
+  try {
+    const result = await scanFolder(dir);
+    const stem = packageStem(path);
+    const pkg = result.packages.find((item) => item.path === path)
+      ?? result.packages.find((item) => packageStem(item.path) === stem);
+    if (!pkg) {
+      showToast("没有找到可处理的压缩包：" + fileBase(path));
+      return;
+    }
+    if (pkg.missingFirst || (pkg.missing && pkg.missing.length)) {
+      showToast("缺少分卷，无法加入：" + pkg.name);
+      return;
+    }
+    if (insertArchives([archiveFromScan(pkg)])) showToast("已加入入箱：" + pkg.name);
+  } catch (error) {
+    showToast("打开文件失败：" + errorText(error));
+  }
+}
+
 interface TreeDraft {
   dirs: Map<string, FileNode>;
   roots: FileNode[];
@@ -1324,6 +1364,7 @@ async function boot(): Promise<void> {
     window.history.replaceState(null, "", "#/" + store.get().route);
   }
   render();
+  void openRequestedFile();
   if (warning) showToast(warning);
 }
 
