@@ -52,6 +52,7 @@ func main() {
 		devName        = flag.String("dev-name", "dev", "开发模式合成身份用户名")
 		devAdmin       = flag.Bool("dev-admin", false, "开发模式合成身份是否管理员")
 		showVer        = flag.Bool("version", false, "打印版本后退出")
+		healthCheck    = flag.Bool("healthcheck", false, "探测 --socket 上的 /healthz 后退出（供 cmd/main 等待就绪）")
 	)
 	var allowRoots multiFlag
 	flag.Var(&allowRoots, "allow-root", "允许访问的根目录（可重复；开发模式使用）")
@@ -60,6 +61,9 @@ func main() {
 	if *showVer {
 		fmt.Println(version)
 		return
+	}
+	if *healthCheck {
+		os.Exit(runHealthCheck(*socket))
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -230,4 +234,28 @@ func splitPathText(text string) []string {
 	return strings.FieldsFunc(text, func(r rune) bool {
 		return r == '\n' || r == '\r' || r == ';' || r == sep
 	})
+}
+
+// runHealthCheck 用 unix socket 请求 /healthz，供 cmd/main 等待服务真正就绪。
+func runHealthCheck(socket string) int {
+	if socket == "" {
+		fmt.Fprintln(os.Stderr, "--healthcheck 需要 --socket")
+		return 2
+	}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	resp, err := client.Get("http://easyzip/healthz")
+	if err != nil {
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }

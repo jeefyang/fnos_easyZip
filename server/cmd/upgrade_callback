@@ -1,4 +1,9 @@
-#!/bin/bash
-### 升级后调用：数据目录保持，不覆盖用户设置
-mkdir -p "${TRIM_PKGVAR}/data" "${TRIM_PKGVAR}/logs" 2>/dev/null
+#!/bin/sh
+### 升级后调用：fpk 覆盖安装优先于热更新，清空 versions/current/www，
+### 保留 users/ 与日志。
+mkdir -p "${TRIM_PKGVAR}/logs" 2>/dev/null
+if [ -n "$TRIM_PKGVAR" ]; then
+  rm -rf "$TRIM_PKGVAR/versions" "$TRIM_PKGVAR/www" 2>/dev/null
+  rm -f "$TRIM_PKGVAR/current" 2>/dev/null
+fi
 exit 0

@@ -40,7 +40,9 @@ interface Envelope<T> {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
-  const response = await fetch(path, {
+  // 相对路径：生产挂在 /app/easyzip/ 网关前缀下，绝对 /api 会绕过前缀。
+  const url = path.replace(/^\/+/, "");
+  const response = await fetch(url, {
     ...init,
     headers: {
       ...(isForm ? {} : { "Content-Type": "application/json" }),
@@ -345,7 +347,7 @@ export async function fetchDiagnostics(): Promise<string> {
       mock: true
     }, null, 2);
   }
-  const response = await fetch("/api/diagnostics");
+  const response = await fetch("api/diagnostics");
   const payload = (await response.json().catch(() => null)) as Envelope<unknown> | null;
   if (!response.ok || payload?.ok === false) {
     throw new ApiError(payload?.error?.code || "HTTP_" + response.status, payload?.error?.message || "读取诊断信息失败");

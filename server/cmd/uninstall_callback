@@ -1,3 +1,9 @@
-#!/bin/bash
-### 卸载后调用：默认保留用户数据（${TRIM_PKGVAR} 由系统处理）
+#!/bin/sh
+### 卸载后调用：清理热更新层，保留 users/ 与日志。
+### 平台可能保留整个 TRIM_PKGVAR；若不清理 versions/current/www，
+### 重装后会继续使用旧的版本指针或前端资源。
+if [ -n "$TRIM_PKGVAR" ]; then
+  rm -rf "$TRIM_PKGVAR/versions" "$TRIM_PKGVAR/www" 2>/dev/null
+  rm -f "$TRIM_PKGVAR/current" "$TRIM_PKGVAR/easyzip.pid" 2>/dev/null
+fi
 exit 0

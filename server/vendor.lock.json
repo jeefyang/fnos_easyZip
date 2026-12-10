@@ -1,0 +1,52 @@
+{
+  "7zip": {
+    "version": "26.06",
+    "license": "LGPL-2.1+ with unRAR restriction / BSD",
+    "arch": {
+      "linux-x64": {
+        "file": "app/vendor/7zip/linux-x64/7zzs",
+        "sha256": "0b58a64e71ebdf53751cd954cad1cc552c6a11ef51336bee6acafbdc54c28c1f",
+        "bytes": 3759224,
+        "source": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz",
+        "sourceSha256": "2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e",
+        "licenseFile": "app/vendor/7zip/linux-x64/License.txt"
+      }
+    }
+  },
+  "unrar": {
+    "version": "7.23",
+    "license": "freeware",
+    "arch": {
+      "linux-x64": {
+        "file": "app/vendor/unrar/linux-x64/unrar",
+        "sha256": "50d969d023b5d7a7bbbd1e4887cdd451ad71418f314c46f2cdfbb19263ec3b1a",
+        "bytes": 660984,
+        "source": "https://www.rarlab.com/rar/unrarsrc-7.2.7.tar.gz",
+        "sourceSha256": "01d903a7dcf413cb2925696d7796e48e38d471f79bfe7ef3ad2aebf6c12dbefd",
+        "build": "zig c++ -target x86_64-linux-musl -O2 -std=c++11 -D_FILE_OFFSET_BITS=64 -D_LARGEFILE_SOURCE -DRAR_SMP -DUNRAR -static -pthread -s",
+        "licenseFile": "app/vendor/unrar/linux-x64/license.txt"
+      }
+    }
+  },
+  "libarchive": {
+    "version": "3.8.11",
+    "license": "BSD-2-Clause",
+    "arch": {
+      "linux-x64": {
+        "file": "app/vendor/libarchive/linux-x64/bsdtar",
+        "sha256": "007855f7198817182f63738cb6c391a0157723ab7af9a8dff2d99460ee67cc94",
+        "bytes": 2156584,
+        "source": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz",
+        "sourceSha256": "a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2",
+        "deps": {
+          "zlib": "1.3.1",
+          "bzip2": "1.0.8",
+          "lz4": "1.10.0",
+          "zstd": "1.5.7"
+        },
+        "features": "zip/tar/cpio/7z read; zlib/bz2/lz4/zstd; NO xz/lzma",
+        "licenseFile": "app/vendor/libarchive/linux-x64/COPYING"
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  ".url": {
+    "easyzip.main": {
+      "title": "智能解压",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/easyzip",
+      "gatewaySocket": "app.sock",
+      "url": "/app/easyzip/",
+      "allUsers": true
+    },
+    "easyzip.open": {
+      "title": "用智能解压打开",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/easyzip",
+      "gatewaySocket": "app.sock",
+      "url": "/app/easyzip/",
+      "allUsers": true,
+      "noDisplay": true,
+      "fileTypes": [
+        "001", "7z", "zip", "rar", "tar", "tgz", "tbz", "tbz2", "txz",
+        "gz", "bz2", "xz", "zst", "tzst", "lz4", "tlz4", "br", "tbr",
+        "cab", "iso", "arj", "lzh", "lha", "cpio", "wim", "rpm", "deb", "xar"
+      ]
+    }
+  }
+}
