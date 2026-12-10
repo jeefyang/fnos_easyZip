@@ -1,3 +1,5 @@
-#!/bin/bash
+#!/bin/sh
 ### 卸载前调用：停止服务
+SCRIPT_DIR="$(dirname "$0")"
+"$SCRIPT_DIR/main" stop >/dev/null 2>&1
 exit 0

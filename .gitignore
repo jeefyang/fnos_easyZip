@@ -10,4 +10,8 @@ Thumbs.db
 web/node_modules/
 web/dist/
 tmp/
+build/
+dist/
+server/app/bin/
+server/app/www/
 *.fpk

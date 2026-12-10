@@ -91,16 +91,16 @@ start_app() {
 
   i=0
   while [ "$i" -lt 20 ]; do
-    if [ -S "$SOCK" ]; then
-      diag "socket ready after $((i * 5 / 10))s"
+    if [ -S "$SOCK" ] && "$BIN" --socket "$SOCK" --healthcheck >/dev/null 2>&1; then
+      diag "healthz ready after $((i * 5 / 10))s"
       return 0
     fi
     sleep 0.5
     i=$((i + 1))
   done
-  diag "ERROR socket not ready in 10s; log tail: $(tail -n 5 "$LOG_FILE" 2>/dev/null | tr '\n' ';')"
-  log_msg "ERROR: socket not ready after 10s"
-  fail_msg "socket not ready after 10s (see $LOG_FILE)"
+  diag "ERROR healthz not ready in 10s; log tail: $(tail -n 5 "$LOG_FILE" 2>/dev/null | tr '\n' ';')"
+  log_msg "ERROR: healthz not ready after 10s"
+  fail_msg "healthz not ready after 10s (see $LOG_FILE)"
   return 1
 }
 
