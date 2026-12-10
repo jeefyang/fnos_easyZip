@@ -205,3 +205,25 @@ func TestBsdtarTarCompressFlags(t *testing.T) {
 		}
 	}
 }
+
+// 绝对来源（任务层实际传入的形态）不能在 tar 包里留下完整路径。
+func TestBsdtarCompressAbsoluteSourcesUseParentDir(t *testing.T) {
+	base := t.TempDir()
+	dirA := filepath.Join(base, "a", "dir")
+	fileB := filepath.Join(base, "b", "file.txt")
+	args, err := bsdtarCompressArgs(CompressRequest{
+		Sources: []string{dirA, fileB},
+		Dest:    filepath.Join(base, "out.tar.zst"),
+		Format:  "tar.zst",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-C", filepath.Dir(dirA), "dir", "-C", filepath.Dir(fileB), "file.txt"}
+	if strings.Join(args[len(args)-len(want):], "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("args = %v，期望结尾 %v", args, want)
+	}
+	if containsArg(args, dirA) || containsArg(args, fileB) {
+		t.Fatalf("绝对来源不应原样传给 bsdtar：%v", args)
+	}
+}
