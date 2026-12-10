@@ -211,7 +211,16 @@ func bsdtarCompressArgs(req CompressRequest) ([]string, error) {
 	}
 	dir := req.WorkDir
 	if dir == "" {
-		dir = "."
+		// 来源是绝对路径时，bsdtar 会把归档名写成去掉前导 / 的完整路径。
+		// 逐个用 -C 父目录 + 基名，保证包里只有用户选中的目录名本身。
+		for _, source := range req.Sources {
+			if filepath.IsAbs(source) {
+				args = append(args, "-C", filepath.Dir(source), filepath.Base(source))
+			} else {
+				args = append(args, source)
+			}
+		}
+		return args, nil
 	}
 	args = append(args, "-C", dir)
 	return append(args, req.Sources...), nil
