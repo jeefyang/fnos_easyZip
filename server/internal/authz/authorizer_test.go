@@ -161,28 +161,66 @@ func TestCheckRejectsBadPaths(t *testing.T) {
 	}
 }
 
-func TestCheckACLFailures(t *testing.T) {
+func TestCheckFallsBackToFilesystem(t *testing.T) {
 	root, file := setupRoot(t)
 	guard := paths.NewGuard([]string{root})
 
+	// 平台接口报错：退回文件系统权限，可读路径放行。
 	a := New(guard, &fakeChecker{err: errors.New("platform down")})
-	if _, err := a.Check(t.Context(), 1000, OpRead, file); codeOf(err) != apperr.CodeACLDenied {
-		t.Fatalf("checker error code = %v", codeOf(err))
+	if _, err := a.Check(t.Context(), 1000, OpRead, file); err != nil {
+		t.Fatalf("checker error fallback read: %v", err)
 	}
+	if _, err := a.Check(t.Context(), 1000, OpWrite, file); err != nil {
+		t.Fatalf("checker error fallback write: %v", err)
+	}
+	if _, err := a.Check(t.Context(), 1000, OpDelete, file); err != nil {
+		t.Fatalf("checker error fallback delete: %v", err)
+	}
+
+	// 平台返回缺失条目：同样按文件系统权限兜底。
 	a = New(guard, &fakeChecker{acls: []platform.ACL{{Path: filepath.Join(root, "other"), Readable: true}}})
-	if _, err := a.Check(t.Context(), 1000, OpRead, file); codeOf(err) != apperr.CodeACLDenied {
-		t.Fatalf("missing acl code = %v", codeOf(err))
+	if _, err := a.Check(t.Context(), 1000, OpRead, file); err != nil {
+		t.Fatalf("missing acl fallback: %v", err)
 	}
+
+	// checker 为 nil（平台未配置）也走文件系统兜底。
 	a = New(guard, nil)
-	if _, err := a.Check(t.Context(), 1000, OpRead, file); codeOf(err) != apperr.CodeACLDenied {
-		t.Fatalf("nil checker code = %v", codeOf(err))
+	if _, err := a.Check(t.Context(), 1000, OpRead, file); err != nil {
+		t.Fatalf("nil checker fallback: %v", err)
 	}
+
 	if _, err := a.Check(t.Context(), 0, OpRead, file); codeOf(err) != apperr.CodeAuthRequired {
 		t.Fatalf("uid 0 code = %v", codeOf(err))
 	}
 	var nilA *Authorizer
 	if _, err := nilA.Check(t.Context(), 1000, OpRead, file); err == nil {
 		t.Fatal("nil authorizer: want error")
+	}
+}
+
+func TestCheckExplicitDenyStaysDenied(t *testing.T) {
+	root, file := setupRoot(t)
+	a := New(paths.NewGuard([]string{root}), &fakeChecker{acls: []platform.ACL{
+		{Path: file, Readable: false, Writable: false, Deletable: false},
+	}})
+	if _, err := a.Check(t.Context(), 1000, OpRead, file); codeOf(err) != apperr.CodeACLDenied {
+		t.Fatalf("explicit deny code = %v", codeOf(err))
+	}
+}
+
+func TestCheckPathsFallbackOnPlatformError(t *testing.T) {
+	root, file := setupRoot(t)
+	missing := filepath.Join(root, "missing.txt")
+	a := New(paths.NewGuard([]string{root}), &fakeChecker{err: errors.New("platform down")})
+	results, err := a.CheckPaths(t.Context(), 1000, OpRead, file, missing)
+	if err != nil {
+		t.Fatalf("CheckPaths: %v", err)
+	}
+	if results[0].Err != nil {
+		t.Fatalf("readable file fallback = %+v", results[0])
+	}
+	if codeOf(results[1].Err) != apperr.CodePathNotFound {
+		t.Fatalf("missing file = %+v", results[1])
 	}
 }
 

@@ -523,14 +523,17 @@ func TestT3FSListACLDenied(t *testing.T) {
 	}
 }
 
-func TestT3FSListACLErrorDenies(t *testing.T) {
+func TestT3FSListACLErrorFallsBackToFS(t *testing.T) {
 	s := newT3Server(t)
 	root := s.Guard.Roots()[0]
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s.Access = authz.New(s.Guard, &fakeACL{err: errors.New("platform down")})
 	req := httptest.NewRequest(http.MethodGet, "/api/fs/list?path="+url.QueryEscape(root), nil)
 	setGatewayHeaders(req, "1000", "alice", "false")
 	rec := serveT3(s, req)
-	if rec.Code != http.StatusForbidden {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
 }

@@ -86,6 +86,33 @@ func (g *Guard) AddRoot(p string) error {
 	return nil
 }
 
+// AllowPath 登记一个经官方文件选择器授权的路径（文件或目录）。
+// 与 AddRoot 不同，它不要求目标必须是目录：单个文件也能作为授权根，
+// 供后续 realpath 精确匹配。调用方必须先确认用户确实在飞牛选择器里选中了它。
+func (g *Guard) AllowPath(p string) (string, error) {
+	p = strings.TrimSpace(p)
+	if p == "" || strings.ContainsRune(p, 0) || len(p) > 4096 || !filepath.IsAbs(p) {
+		return "", apperr.NotFound()
+	}
+	real, err := filepath.EvalSymlinks(filepath.Clean(p))
+	if err != nil {
+		return "", apperr.NotFound()
+	}
+	if real == string(filepath.Separator) {
+		return "", apperr.NotAuthorized()
+	}
+	if _, err := os.Stat(real); err != nil {
+		return "", apperr.NotFound()
+	}
+	f, err := os.Open(real)
+	if err != nil {
+		return "", apperr.NotAuthorized()
+	}
+	_ = f.Close()
+	g.addRoot(real)
+	return real, nil
+}
+
 // UnderRoot 判断 target 是否位于任一授权根之下（按目录边界比较）。
 func (g *Guard) UnderRoot(target string) bool {
 	target = filepath.Clean(target)
