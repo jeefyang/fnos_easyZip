@@ -284,6 +284,37 @@ export interface UpdateStatus {
   rollbackAt?: string;
 }
 
+export interface EncodingPlanItem {
+  nameRaw: string;
+  to: string;
+}
+
+export interface EncodingPlan {
+  jobId: string;
+  target: string;
+  encoding: string;
+  confidence: number;
+  needsFix: boolean;
+  suspected: boolean;
+  manual: boolean;
+  allowed: boolean;
+  total: number;
+  skipped: number;
+  items: EncodingPlanItem[];
+  message?: string;
+}
+
+export interface EncodingPrompt {
+  open: boolean;
+  jobId: string;
+  jobName: string;
+  encoding: string;
+  loading: boolean;
+  applying: boolean;
+  error: string;
+  plan: EncodingPlan | null;
+}
+
 export interface AppState extends Bootstrap {
   route: Route;
   mock: boolean;
@@ -304,4 +335,5 @@ export interface AppState extends Bootstrap {
   compress: CompressState;
   picker: PickerState;
   passwordPrompt: PasswordPrompt;
+  encodingPrompt: EncodingPrompt;
 }

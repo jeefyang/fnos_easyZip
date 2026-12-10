@@ -2,7 +2,7 @@ import type { AppState, Route } from "../types";
 import { esc, icon } from "../ui";
 import { renderExtract } from "./extract";
 import { renderCompress } from "./compress";
-import { renderPasswordPrompt, renderPicker } from "./modals";
+import { renderEncodingPrompt, renderPasswordPrompt, renderPicker } from "./modals";
 import { renderQueue } from "./queue";
 import { renderSettings } from "./settings";
 
@@ -51,6 +51,6 @@ export function renderApp(s: AppState): string {
   const toast = s.toast ? '<div class="toast" role="status">' + esc(s.toast) + "</div>" : "";
   return '<div class="app">' + appbar(s) +
     '<main class="main">' + renderView(s) + "</main>" +
-    tabbar(s) + toast + renderPicker(s) + renderPasswordPrompt(s) +
+    tabbar(s) + toast + renderPicker(s) + renderPasswordPrompt(s) + renderEncodingPrompt(s) +
     "</div>";
 }

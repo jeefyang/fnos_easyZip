@@ -1,5 +1,6 @@
 import type { AppState, FsEntry, PickerPurpose } from "../types";
-import { esc, fmtBytes, icon } from "../ui";
+import { ENCODINGS } from "../types";
+import { encodingLabel, esc, fmtBytes, icon } from "../ui";
 
 const archivePattern = /\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|br|001|z\d{2}|r\d{2}|part\d+\.(rar|7z|zip))$/i;
 
@@ -107,4 +108,48 @@ export function renderPasswordPrompt(s: AppState): string {
     '<button class="btn" type="button" data-action="password-cancel">取消</button>' +
     '<button class="btn primary" type="submit">解锁</button>' +
     "</div></form></div>";
+}
+
+export function renderEncodingPrompt(s: AppState): string {
+  const prompt = s.encodingPrompt;
+  if (!prompt.open) return "";
+  const plan = prompt.plan;
+  const encodingOptions = ENCODINGS.map((value) =>
+    '<option value="' + value + '"' + (prompt.encoding === value || (!prompt.encoding && value === "auto") ? " selected" : "") +
+    ">" + esc(encodingLabel(value)) + "</option>").join("");
+  let status = "";
+  if (plan && !prompt.loading) {
+    const detection = plan.manual
+      ? "手动指定 · 跳过自动检测"
+      : "自动检测 " + esc(encodingLabel(plan.encoding)) + " · 置信度 " + Math.round(plan.confidence * 100) + "%";
+    status = '<div class="muted tiny">' + detection + "</div>" +
+      (plan.allowed
+        ? '<p class="muted">共 ' + plan.total + " 个条目待改名，下面显示前 " + plan.items.length + " 条。</p>"
+        : '<p class="muted">' + esc(plan.message || "看起来不像乱码，暂不需要修复。") + "</p>");
+  }
+  let list = "";
+  if (prompt.loading) {
+    status = '<p class="muted">正在扫描解压目录…</p>';
+  } else if (prompt.error) {
+    status = '<p class="tree-state error">' + icon("alert") + esc(prompt.error) + "</p>";
+  } else if (plan && plan.allowed) {
+    list = '<div class="remedy-list">' + plan.items.map((item) =>
+      '<div class="remedy-row"><code title="原始字节（base64）">' + esc(item.nameRaw.slice(0, 16)) + "…</code>" +
+      '<span class="remedy-arrow">→</span><span>' + esc(item.to) + "</span></div>").join("") + "</div>";
+  }
+  const canApply = Boolean(plan?.allowed) && !prompt.loading && !prompt.applying;
+  return '<div class="modal" role="dialog" aria-modal="true" aria-label="修复文件名编码">' +
+    '<form class="modal-card remedy-card" data-form="encoding-remedy" data-id="' + esc(prompt.jobId) + '">' +
+    '<div class="modal-h"><b>修复文件名编码</b>' +
+    '<button class="icon-btn" type="button" data-action="encoding-remedy-close" aria-label="关闭">' + icon("x") + "</button></div>" +
+    '<div class="remedy-meta"><div class="muted tiny">任务：' + esc(prompt.jobName) + "</div>" +
+    (plan ? '<div class="muted tiny">范围：' + esc(plan.target) + "</div>" : "") + "</div>" +
+    '<div class="form-row"><label>文件名编码</label><select class="select small-select" name="encoding" data-field="remedy-encoding"' +
+    (prompt.loading || prompt.applying ? " disabled" : "") + ">" + encodingOptions + "</select></div>" +
+    status + list +
+    '<div class="modal-foot"><span class="grow"></span>' +
+    '<button class="btn" type="button" data-action="encoding-remedy-close">取消</button>' +
+    '<button class="btn primary" type="submit"' + (canApply ? "" : " disabled") + ">" +
+    (prompt.applying ? "正在重命名…" : "确认修复") + "</button></div>" +
+    "</form></div>";
 }

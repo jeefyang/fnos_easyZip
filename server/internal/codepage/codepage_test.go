@@ -293,3 +293,87 @@ func TestAnalyzeCP932AutoFix(t *testing.T) {
 		t.Fatalf("display = %q", got)
 	}
 }
+
+func TestScanDirDryRunPlansWithoutRenaming(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名使用 UTF-16，无法表示非法 UTF-8 原始字节")
+	}
+	dir := t.TempDir()
+	rawFiles := []string{
+		gbkName,
+		string(encode(t, "gb18030", "第二个文件.txt")),
+		string(encode(t, "gb18030", "第三个文件.txt")),
+	}
+	for _, name := range rawFiles {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan, err := ScanDir(dir, []byte("包名"), "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.NeedsFix || plan.Encoding != "gb18030" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if plan.Total != 3 || len(plan.Items) != 2 {
+		t.Fatalf("total=%d items=%d", plan.Total, len(plan.Items))
+	}
+	for _, name := range rawFiles {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("dry-run 不应改名 %q: %v", name, err)
+		}
+	}
+
+	report, err := FixDir(dir, []byte("包名"), plan.Encoding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Applied != 3 || report.Failed != 0 {
+		t.Fatalf("fix report = %+v", report)
+	}
+	for _, name := range []string{"测试文件.txt", "第二个文件.txt", "第三个文件.txt"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("应已改名 %q: %v", name, err)
+		}
+	}
+}
+
+func TestScanDirManualAllowsSuspected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 文件名使用 UTF-16，无法表示非法 UTF-8 原始字节")
+	}
+	dir := t.TempDir()
+	raw := []byte{0x81, 0x1F}
+	if err := os.WriteFile(filepath.Join(dir, string(raw)), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	auto, err := ScanDir(dir, nil, "", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auto.NeedsFix || !auto.Suspected || auto.Total != 0 || len(auto.Items) != 0 {
+		t.Fatalf("auto plan = %+v", auto)
+	}
+	manual, err := ScanDir(dir, nil, "cp437", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !manual.Manual || !manual.NeedsFix || manual.Total != 1 || len(manual.Items) != 1 {
+		t.Fatalf("manual plan = %+v", manual)
+	}
+}
+
+func TestScanDirCleanTree(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "正常.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := ScanDir(dir, nil, "", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.NeedsFix || plan.Suspected || plan.Invalid != 0 || plan.Total != 0 {
+		t.Fatalf("clean plan = %+v", plan)
+	}
+}

@@ -361,7 +361,7 @@ R2 失败不丢作业：补密码后从 R1 重新开始，jobId 与队列位置�
 
 手动指定编码：跳过自动检测、按所选编码强制解释；某条名字解释不了就保留原始字节并记日志，不中断解压、不算失败（#12⑧）。手动选择按包记住，键与密码记忆共用内容指纹（#12⑩）（#14㉕）。
 
-补救入口：任务完成后提供「重新识别并重命名」，先 dry-run 列出前 200 条 + 总数，确认后执行；置信度 < 0.7 直接拒绝并提示「看起来不像乱码」；范围限该任务的目标目录（#12⑨）。
+补救入口：任务完成后提供「重新识别并重命名」，先 dry-run 列出前 200 条 + 总数，确认后执行；置信度 < 0.7 直接拒绝并提示「看起来不像乱码」；范围限该任务的目标目录（#12⑨）；接口见 §9.2 的 `/api/jobs/{id}/encoding`。
 
 接口字段（列表与预览）：nameRaw（base64 原始字节）、nameDisplay、encodingDetected、confidence、needsFix、encodingManual（#12⑮）。
 
@@ -555,6 +555,8 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | GET | /api/vault/export | － | 含 tags 与 note 的 JSON，含明文密码 | （#14⑥㉓） |
 | POST | /api/jobs/password | {jobIds[], password, save, name?} | 批量补密码；save 为真时写库 | （#14㉔） |
 | PATCH | /api/archives/encoding | 内容指纹键 + 所选编码内容指纹键 + encoding | 更新该包的编码记忆 | （#12⑮）（#12⑦） |
+| GET | /api/jobs/{id}/encoding | encoding?（手动指定） | 补救入口 dry-run：前 200 条改名 + 总数；置信度 < 0.7 且非手动时 allowed=false | （#12⑨） |
+| POST | /api/jobs/{id}/encoding | {encoding?, confirm:true} | 执行重新识别与重命名；范围限该任务目标目录；自动检测 < 0.7 拒绝 | （#12⑨） |
 | GET | /api/jobs?state=&cursor=&limit=50 | － | 当前用户的任务列表；state 逗号分隔（如 queued,running），缺省全部；返回 §9.2.1 的 Job；管理员可加 scope=all | （#10 Q8 Q13） |
 | POST | /api/jobs | extract：{items[], defaults}；compress：{sources[], dest, …}；字段见 §9.2.2 | 批量建解压作业返回 {jobs[], rejected[]}；压缩返回 {job} | （#2⑩）（#10） |
 | GET | /api/jobs/{id} | － | Job 全量字段 + deleted[]（已删源清单） | （#10 Q8 Q10） |

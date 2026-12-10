@@ -79,7 +79,7 @@ cd server
 
 **压缩。** `internal/compress` 与 extract 对称地执行单作业压缩：复核源可读与输出目录可写、目标重名时按 `X (2)` 加序号、先写 `<目标>.easyzip-part`，可选 `Test` 通过后原子 rename；分卷时 7zz 产出 `<半成品>.001…`，成功后逐个改名为 `<目标>.001…`，首卷路径写入任务的 `Dest`。12 种格式按 `internal/engine` 路由：7zz 出 7z/zip/tar/gz/bz2/xz，bsdtar 出 tar.gz/tar.bz2/tar.xz/tar.zst，纯 Go 出 zst/lz4/br 与 tar.lz4/tar.br（`internal/engine/native.go`，zstd/lz4/brotli 流式写并报未压缩字节进度）；解压侧 Go 原生库也读 zst/lz4/br 与 tar.lz4/tar.br，顺序见 SPEC §5.1。分卷与密码只对 7z/zip 生效，zip 加密固定 `-mem=AES256`；密码仍只走 stdin。任务层 `KindCompress` 复用全局并发池与用户轮转队列，`CompressFormat/Level/Method/Solid/Dictionary/SplitSize/TestAfter` 落在 `jobs.json`，`PartPath` 由 `OnPrepare` 记下供取消与重启清理；重启后加密压缩任务因密码不落盘直接失败为 `PASSWORD_REQUIRED`。首版压缩后删源返回 `INVALID_REQUEST`。
 
-**尚未实现、但在规格与 ADR 中已定型的部分**：试库开关持久化、编码补救的重识别入口、压缩/队列/设置页的完整接线（解压页已按 §12.2/§12.7 接通）。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、`/api/archives/entries`、`/api/archives/preview`、`PATCH /api/archives/encoding`、`/api/prefs`、diagnostics、`/api/jobs` 系列（含压缩与补密码）与密码库端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
+**尚未实现、但在规格与 ADR 中已定型的部分**：试库开关持久化。当前 `internal/httpapi` 已有 healthz、info、context、fs/list、fs/scan、`/api/archives/entries`、`/api/archives/preview`、`PATCH /api/archives/encoding`、`GET/POST /api/jobs/{id}/encoding`（补救入口：dry-run 前 200 条与执行重识别）、`/api/prefs`、diagnostics、`/api/jobs` 系列（含压缩与补密码）与密码库端点；实现这些时先读对应 ADR 与 `SPEC.md` 章节，不要另起口径。
 
 ## 领域文档与协作流程
 

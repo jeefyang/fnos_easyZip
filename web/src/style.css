@@ -477,6 +477,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .picker-size { font-size: 10.5px; color: var(--muted); flex: none; }
 .picker-state { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 18px; color: var(--muted); font-size: 12px; }
 .picker-state.error { color: var(--danger); }
+.remedy-card { height: min(72vh, 620px); }
+.remedy-meta { display: flex; flex-direction: column; gap: 2px; }
+.remedy-list { flex: 1; overflow: auto; border: 1px solid var(--line2); border-radius: 10px; padding: 4px; }
+.remedy-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 7px; font-size: 12.5px; }
+.remedy-row:nth-child(odd) { background: var(--soft); }
+.remedy-row code { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--muted); }
+.remedy-arrow { color: var(--muted); flex: none; }
+.remedy-row span:last-child { font-weight: 600; word-break: break-all; }
 .badge.enc { background: var(--accentweak); border-color: transparent; color: var(--accent); }
 .badge.enc.warn { background: rgba(180, 106, 0, .1); color: var(--warn); }
 .tree-state { display: flex; align-items: center; gap: 8px; padding: 22px 16px; border-top: 1px solid var(--line2); color: var(--muted); font-size: 12px; }
