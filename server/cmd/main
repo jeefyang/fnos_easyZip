@@ -1,9 +1,14 @@
 #!/bin/bash
-# easyzip 生命周期脚本：start / stop / status
+# easyzip 生命周期脚本：start / stop / status / watchdog
 #
 # 兼容性要求（重要）：
 #   平台可能用 sh(dash) 或 bash 调用本脚本 —— 因此**全程只使用 POSIX sh 语法**：
 #   不使用数组、不使用 $'...'、不使用 [[ ]]。曾因使用 bash 数组导致脚本解析失败、应用无法启动。
+#
+# 热更新（ADR 0005）：
+#   $TRIM_PKGVAR/current、previous 是版本指针；versions/<ver>/easyzip 是热更二进制。
+#   服务进程 exec 新二进制后保持 PID，并拉起本脚本的 watchdog：30 秒内 healthz
+#   不通就回滚指针、切回上一版前端并重新启动；通过则清除 pending-update。
 #
 # 诊断：每次被调用都会先往 /tmp/easyzip-lifecycle.log 追加一行环境快照，
 #       即使后续步骤失败也能据此定位。
@@ -22,7 +27,7 @@ fail_msg() {
 DEST="${TRIM_APPDEST:-/var/apps/easyzip/target}"
 VAR="${TRIM_PKGVAR:-/var/apps/easyzip/var}"
 
-diag "invoked: cmd='$1' shell=$0 user=$(id -un 2>/dev/null) DEST=$DEST VAR=$VAR"
+diag "invoked: cmd='$1' arg2='$2' shell=$0 user=$(id -un 2>/dev/null) DEST=$DEST VAR=$VAR"
 
 # 日志目录：先创建，保证后续每一步都能留痕
 LOG_DIR="${VAR}/logs"
@@ -37,34 +42,66 @@ log_msg() {
   echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null
 }
 
-# 二进制候选
-BIN=""
-for c in "${DEST}/bin/easyzip" "${DEST}/app/bin/easyzip"; do
-  if [ -x "$c" ]; then
-    BIN="$c"
-    break
-  fi
-done
-if [ -z "$BIN" ]; then
-  diag "ERROR binary not executable under $DEST (ls: $(ls -l "$DEST/bin" 2>&1 | head -3 | tr '\n' ';'))"
-  log_msg "ERROR: binary not found under $DEST"
-  fail_msg "binary not found under $DEST"
-  exit 1
-fi
-diag "resolved BIN=$BIN"
-
-# 静态目录候选
-WWW=""
-for d in "${DEST}/www" "${DEST}/app/www"; do
-  if [ -d "$d" ]; then
-    WWW="$d"
-    break
-  fi
-done
-diag "resolved WWW=${WWW:-none} LOG=$LOG_FILE"
-
 SOCK="${DEST}/app.sock"
 PID_FILE="${VAR}/easyzip.pid"
+CURRENT_FILE="${VAR}/current"
+PREVIOUS_FILE="${VAR}/previous"
+PENDING_FILE="${VAR}/pending-update"
+ROLLBACK_FILE="${VAR}/rollback.json"
+
+PACKAGED_BIN=""
+for c in "${DEST}/bin/easyzip" "${DEST}/app/bin/easyzip"; do
+  if [ -x "$c" ]; then
+    PACKAGED_BIN="$c"
+    break
+  fi
+done
+
+# 读取指针文件的第一行
+read_pointer() {
+  [ -f "$1" ] || return 0
+  head -n 1 "$1" 2>/dev/null | tr -d '[:space:]'
+}
+
+# 版本号只允许字母数字与 . _ + -，且必须以字母数字开头（拒绝路径穿越）
+valid_version() {
+  case "$1" in
+    [0-9A-Za-z]*) case "$1" in *[!0-9A-Za-z._+-]*) return 1 ;; esac ;;
+    *) return 1 ;;
+  esac
+  return 0
+}
+
+# 选取二进制：current 指针指向的热更版本优先，缺失时回退安装包内置版本
+select_bin() {
+  BIN="$PACKAGED_BIN"
+  V="$(read_pointer "$CURRENT_FILE")"
+  if [ -n "$V" ] && valid_version "$V" && [ -x "${VAR}/versions/${V}/easyzip" ]; then
+    BIN="${VAR}/versions/${V}/easyzip"
+  fi
+  if [ -z "$BIN" ]; then
+    diag "ERROR binary not executable under $DEST (ls: $(ls -l "$DEST/bin" 2>&1 | head -3 | tr '\n' ';'))"
+    log_msg "ERROR: binary not found under $DEST"
+    fail_msg "binary not found under $DEST"
+    return 1
+  fi
+  return 0
+}
+
+# 静态目录：热更前端 $VAR/www 优先，其次安装包内 target/www
+select_www() {
+  WWW=""
+  if [ -f "${VAR}/www/index.html" ]; then
+    WWW="${VAR}/www"
+  else
+    for d in "${DEST}/www" "${DEST}/app/www"; do
+      if [ -d "$d" ]; then
+        WWW="$d"
+        break
+      fi
+    done
+  fi
+}
 
 is_running() {
   [ -f "$PID_FILE" ] || return 1
@@ -73,7 +110,37 @@ is_running() {
   kill -0 "$P" 2>/dev/null
 }
 
+# 回滚到 previous 指针（缺失或文件不存在时回到内置版本），并切回上一版前端。
+# $1 为 true/false，写进 rollback.json 供设置页展示。
+rollback_app() {
+  AUTO="${1:-false}"
+  CUR="$(read_pointer "$CURRENT_FILE")"
+  PREV="$(read_pointer "$PREVIOUS_FILE")"
+  TO="builtin"
+  if [ -n "$PREV" ] && valid_version "$PREV" && [ -x "${VAR}/versions/${PREV}/easyzip" ]; then
+    printf '%s\n' "$PREV" > "$CURRENT_FILE"
+    TO="$PREV"
+  else
+    rm -f "$CURRENT_FILE"
+  fi
+  rm -f "$PREVIOUS_FILE"
+  if [ "$TO" = "builtin" ]; then
+    # 回到内置版本时前端也回落到安装包内 target/www。
+    rm -rf "${VAR}/www" "${VAR}/www.previous"
+  elif [ -d "${VAR}/www.previous" ]; then
+    rm -rf "${VAR}/www"
+    mv "${VAR}/www.previous" "${VAR}/www"
+  fi
+  printf '{"from":"%s","to":"%s","at":"%s","auto":%s}\n' "$CUR" "$TO" "$(date '+%Y-%m-%dT%H:%M:%SZ')" "$AUTO" > "$ROLLBACK_FILE" 2>/dev/null
+  log_msg "Rolled back: '$CUR' -> '$TO' (auto=$AUTO)"
+  diag "rollback: '$CUR' -> '$TO' auto=$AUTO"
+}
+
 start_app() {
+  if ! select_bin; then
+    return 1
+  fi
+  select_www
   if is_running; then
     if [ -S "$SOCK" ] && "$BIN" --socket "$SOCK" --healthcheck >/dev/null 2>&1; then
       diag "already running"
@@ -93,19 +160,30 @@ start_app() {
   fi
   echo $! > "$PID_FILE"
 
+  # 30 秒启动窗口：热更后新版本在此窗口内必须让 healthz 可用（SPEC §8.4）。
   i=0
-  while [ "$i" -lt 20 ]; do
+  while [ "$i" -lt 60 ]; do
     if [ -S "$SOCK" ] && "$BIN" --socket "$SOCK" --healthcheck >/dev/null 2>&1; then
       diag "healthz ready after $((i * 5 / 10))s"
+      rm -f "$PENDING_FILE" 2>/dev/null
       return 0
     fi
     sleep 0.5
     i=$((i + 1))
   done
-  diag "ERROR healthz not ready in 10s; log tail: $(tail -n 5 "$LOG_FILE" 2>/dev/null | tr '\n' ';')"
-  log_msg "ERROR: healthz not ready after 10s"
-  fail_msg "healthz not ready after 10s (see $LOG_FILE)"
+  diag "ERROR healthz not ready in 30s; log tail: $(tail -n 5 "$LOG_FILE" 2>/dev/null | tr '\n' ';')"
+  log_msg "ERROR: healthz not ready after 30s"
+  fail_msg "healthz not ready after 30s (see $LOG_FILE)"
   stop_app
+
+  # 未确认的热更版本启动失败：自动回滚并再启动一次（回滚会清掉 pending，不会循环）。
+  if [ -f "$PENDING_FILE" ]; then
+    diag "start: pending version unhealthy; rolling back"
+    log_msg "Pending version failed to become ready; rolling back"
+    rollback_app true
+    start_app
+    return $?
+  fi
   return 1
 }
 
@@ -138,10 +216,48 @@ status_app() {
   return 3
 }
 
+# watchdog <version>：exec 后 30 秒内确认新版本 healthz；失败则回滚并重启。
+watchdog_app() {
+  WANT="$2"
+  if ! select_bin; then
+    exit 1
+  fi
+  diag "watchdog: waiting for v$WANT"
+  # exec 在 HTTP 响应后约 0.4s 发生；先等 2s，避免把旧进程的 healthz 当成新版本已就绪。
+  sleep 2
+  i=0
+  while [ "$i" -lt 60 ]; do
+    if [ -S "$SOCK" ] && "$BIN" --socket "$SOCK" --healthcheck >/dev/null 2>&1; then
+      P="$(read_pointer "$PENDING_FILE")"
+      if [ "$P" = "$WANT" ] || [ -z "$P" ]; then
+        rm -f "$PENDING_FILE" 2>/dev/null
+        diag "watchdog: v$WANT healthy after $((i * 5 / 10))s"
+        exit 0
+      fi
+      diag "watchdog: stale pending '$P' != '$WANT'; exit"
+      exit 0
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+  P="$(read_pointer "$PENDING_FILE")"
+  if [ "$P" != "$WANT" ]; then
+    diag "watchdog: stale pending '$P' != '$WANT'; skip rollback"
+    exit 0
+  fi
+  log_msg "ERROR: v$WANT healthz failed within 30s; rolling back"
+  fail_msg "v$WANT healthz failed within 30s; rolled back"
+  stop_app
+  rollback_app true
+  start_app
+  exit $?
+}
+
 case "$1" in
-  start)  start_app ;;
-  stop)   stop_app ;;
-  status) status_app ;;
+  start)    start_app ;;
+  stop)     stop_app ;;
+  status)   status_app ;;
+  watchdog) watchdog_app "$@" ;;
   *)
     diag "unknown command: $1"
     fail_msg "unknown command: $1"

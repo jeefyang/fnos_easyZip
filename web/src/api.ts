@@ -1,6 +1,6 @@
 import type {
   ArchiveItem, Bootstrap, CompressState, EntriesPage, ExtractDefaults, FsEntry, Job, Prefs,
-  PreviewData, ScanPackage, VaultEntry, VaultExport, VaultImportResult
+  PreviewData, ScanPackage, UpdateStatus, VaultEntry, VaultExport, VaultImportResult
 } from "./types";
 import { PREVIEW_MAX_BYTES } from "./types";
 import {
@@ -328,6 +328,9 @@ export async function exportVault(): Promise<VaultExport> {
 
 export interface UpdateResult {
   version?: string;
+  previous?: string;
+  frontend?: boolean;
+  restarting?: boolean;
   rolledBack?: boolean;
   message?: string;
 }
@@ -337,6 +340,14 @@ export async function uploadUpdate(file: File, sha256: string): Promise<UpdateRe
   form.append("file", file);
   if (sha256.trim()) form.append("sha256", sha256.trim());
   return request<UpdateResult>("/api/admin/update", { method: "POST", body: form });
+}
+
+export async function fetchUpdateStatus(): Promise<UpdateStatus> {
+  return request<UpdateStatus>("/api/admin/update");
+}
+
+export async function rollbackUpdate(): Promise<UpdateResult> {
+  return request<UpdateResult>("/api/admin/rollback", { method: "POST", body: "{}" });
 }
 
 export async function fetchDiagnostics(): Promise<string> {

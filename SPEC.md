@@ -120,7 +120,7 @@ FnSmartZIP 是 GPL-3.0，只作行为参照、不复制代码（fnsmart）。唯
 - bsdtar 不补 liblzma；.tar.xz 按 engine-matrix §8 路由给 7zz。
 - 三个引擎二进制提交进仓库（x64 约 6.6 MB），升级时换文件并更新 vendor.lock.json。
 
-仍未定（并入 #17 收尾）：卸载时清理 $TRIM_PKGVAR/versions/ 与热更新残留。
+已定（#17 收尾）：卸载与 fpk 覆盖升级都会清空 `$TRIM_PKGVAR/versions/`、`current`、`previous`、`pending-update`、`rollback.json` 与热更前端 `www/`，保留 `users/` 与日志（§15 C10/C12）。
 
 版本说明：unrar 的能力分析基于 7.30.2 源码（engine-matrix §1），实际随包二进制按 packaging 用 7.23 源码编（7.30 仍是 beta，没有对应源码包）；两者命令行面对本应用一致，逐项差异未核对。
 
@@ -570,7 +570,9 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | PUT | /api/admin/concurrency | {n:1..4} | 改全局并发；仅管理员 | （#10 Q3） |
 | GET | /api/context | － | 当前 uid、isAdmin、授权目录、版本，供设置页与权限显隐 | （#5）（#17） |
 | GET | /api/diagnostics | － | 诊断包下载，含不脱敏日志 | （#14⑤）（#11） |
-| POST | /api/admin/update | multipart：binary 或 zip，可选同名 .sha256 | 热更新；仅 X-Trim-Isadmin=1 | （#17） |
+| GET | /api/admin/update | － | 热更状态：current / previous / pending / canRollback / 最近回滚；仅管理员 | （#17） |
+| POST | /api/admin/update | multipart：file=二进制或 zip，可选 sha256 字段 | 热更新；仅 X-Trim-Isadmin=1；等 running 任务结束后 exec 切换 | （#17） |
+| POST | /api/admin/rollback | － | 回滚到上一版（无上一版则回内置版本）并 exec；仅管理员 | （#17） |
 
 密码库条目字段：{id, name, password, tags[], note, createdAt, lastUsedAt, source}；name 在用户内唯一且 ≤ 64 字；条目上限 500；密码 ≤ 1024 字节，空串表示无密码；标签最多 20 个、不做层级（#14①㉗）。
 
@@ -755,7 +757,7 @@ archive-pass.json 与 archive-meta.json 已合并为一个文件（§15 C3）：
 
 ### 11.4 其它安全面
 
-- 热更新上传可执行文件等于 RCE 入口：仅 X-Trim-Isadmin=1 且经网关 socket 可调用；校验 sha256（可附同名 .sha256），拒绝非 ELF，版本目录 0700（#17）。热更 zip 带 `manifest.json`（version 与前后端 sha256），前后端一次切换；fpk 重装覆盖后清空 `versions/` 与 `current`，热更层不跨升级存活（§15 C12）。
+- 热更新上传可执行文件等于 RCE 入口：仅 X-Trim-Isadmin=1 且经网关 socket 可调用；校验 sha256（可选 `sha256` 表单字段或 zip 内 manifest），拒绝非 x86_64 静态 ELF，版本目录 0700（#17）。热更 zip 带 `manifest.json`（version 与前后端 sha256），前后端一次切换；fpk 重装覆盖后清空 `versions/`、`current` 与热更前端，热更层不跨升级存活（§15 C12）。
 - 密码：不进 argv（#14㉖）；落盘只有 vault.json 的 AES-256-GCM 密文；威胁模型只到「别的 NAS 用户」，root 不设防（#14③）。**日志与诊断包不脱敏**（#14⑤，2026-12-08 修订）——这是明确裁决，规格照登记，界面仍默认掩码。
 - 子进程环境清洗，避免把身份头或 token 传进引擎（z100-src §2.2）。
 - 信号只发给本任务创建的进程组（z100-src §2.2）（#10 Q4）。

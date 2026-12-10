@@ -84,8 +84,8 @@ function aboutCard(s: AppState): string {
     '<div><span>账号</span><b>' + esc(s.context.username) + (s.context.isAdmin ? " · 管理员" : "") + "</b></div>" +
     '<div><span>支持格式</span><b>7z / zip / rar / tar 家族 / gz / bz2 / xz / zst / lz4 / br</b></div>' +
     "</div>" +
-    '<div class="settings-row"><div class="settings-copy"><b>检查更新</b><small>当前为骨架版，更新通道待接入</small></div>' +
-    '<button class="btn small" data-action="check-update">' + icon("refresh") + "检查</button></div>" +
+    '<div class="settings-row"><div class="settings-copy"><b>版本状态</b><small>热更版本、回滚记录与自动回滚结果</small></div>' +
+    '<button class="btn small" data-action="check-update">' + icon("refresh") + "刷新</button></div>" +
     "</section>";
 }
 
@@ -111,6 +111,15 @@ function dataCard(s: AppState): string {
 
 function updateCard(s: AppState): string {
   if (!s.context.isAdmin) return "";
+  const st = s.updateStatus;
+  const current = st?.current || s.context.version.app;
+  const previous = st?.previous;
+  const canRollback = Boolean(st?.canRollback);
+  const rollbackText = st?.rolledBack
+    ? "已于 " + (st.rollbackAt ? fmtWhen(st.rollbackAt) : "最近一次") + " 从 v" + (st.rollbackFrom || "?") +
+      " 回滚到 " + (st.rollbackTo === "builtin" || !st.rollbackTo ? "内置版本" : "v" + st.rollbackTo)
+    : "暂无回滚记录";
+  const pendingText = st?.pending ? '<div><span>待确认版本</span><b>v' + esc(st.pending) + "（30 秒内未就绪将自动回滚）</b></div>" : "";
   return '<section class="card settings-card">' +
     '<div class="card-h"><div><b>热更新</b></div><span class="badge soft">仅管理员</span></div>' +
     '<form data-form="admin-update">' +
@@ -118,13 +127,17 @@ function updateCard(s: AppState): string {
     '<div class="form-row"><label>SHA-256</label><input type="text" name="sha256" placeholder="可选，粘贴校验值" autocomplete="off"></div>' +
     '<div class="form-row"><label></label><div class="update-actions">' +
     '<button class="btn small primary" type="submit">上传并更新</button>' +
-    '<button class="btn small ghost" type="button" disabled title="随 T15 接入">切换到上一版</button></div></div>' +
+    '<button class="btn small ghost" type="button" data-action="rollback-update"' +
+    (canRollback ? "" : " disabled") + ' title="' + (canRollback ? "切回上一版" : "没有可回退的热更版本") +
+    '">回滚到上一版</button></div></div>' +
     "</form>" +
     '<div class="kv-list">' +
-    '<div><span>当前版本</span><b>v' + esc(s.context.version.app) + "</b></div>" +
-    '<div><span>回滚状态</span><b>暂无回滚记录</b></div>' +
+    '<div><span>当前版本</span><b>v' + esc(s.context.version.app) + (st && st.current !== s.context.version.app ? "（热更 v" + esc(current) + "）" : "") + "</b></div>" +
+    '<div><span>可回退版本</span><b>' + (previous ? "v" + esc(previous) : "内置版本") + "</b></div>" +
+    pendingText +
+    '<div><span>回滚状态</span><b>' + esc(rollbackText) + "</b></div>" +
     "</div>" +
-    '<p class="tiny">上传 zip 或二进制，最大 200MB；有运行中的任务时会等其结束后再切换。服务端接口随 T15 接入。</p></section>';
+    '<p class="tiny">上传 zip（manifest.json + easyzip + www/）或单个二进制，最大 200MB；有运行中的任务时会等其结束后再切换。切换后 30 秒内 healthz 不通会自动回滚。</p></section>';
 }
 
 export function renderSettings(s: AppState): string {

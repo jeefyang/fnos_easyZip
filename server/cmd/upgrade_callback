@@ -3,7 +3,7 @@
 ### 保留 users/ 与日志。
 mkdir -p "${TRIM_PKGVAR}/logs" 2>/dev/null
 if [ -n "$TRIM_PKGVAR" ]; then
-  rm -rf "$TRIM_PKGVAR/versions" "$TRIM_PKGVAR/www" 2>/dev/null
-  rm -f "$TRIM_PKGVAR/current" 2>/dev/null
+  rm -rf "$TRIM_PKGVAR/versions" "$TRIM_PKGVAR/www" "$TRIM_PKGVAR/www.previous" 2>/dev/null
+  rm -f "$TRIM_PKGVAR/current" "$TRIM_PKGVAR/previous" "$TRIM_PKGVAR/pending-update" "$TRIM_PKGVAR/rollback.json" 2>/dev/null
 fi
 exit 0

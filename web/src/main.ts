@@ -6,9 +6,9 @@ import type {
 import {
   addVaultEntry, ApiError, bootstrap as bootstrapApi, cancelJob, clearFinished,
   createCompressJob, createExtractJobs, deleteVaultEntry, exportVault, fetchDiagnostics,
-  importVault, listDir, listJobs, loadEntries, loadPreview, loadVault, rememberEncoding,
-  reorderJobs, retryJob, saveConcurrency, savePrefs, scanFolder, setMockMode,
-  submitJobPassword, uploadUpdate
+  fetchUpdateStatus, importVault, listDir, listJobs, loadEntries, loadPreview, loadVault,
+  rememberEncoding, reorderJobs, retryJob, rollbackUpdate, saveConcurrency, savePrefs,
+  scanFolder, setMockMode, submitJobPassword, uploadUpdate
 } from "./api";
 import { allFileIds, findNode } from "./archive";
 import {
@@ -671,6 +671,16 @@ async function refreshJobs(): Promise<void> {
   }
 }
 
+async function refreshUpdateStatus(): Promise<void> {
+  const s = store.get();
+  if (!s || s.mock || !s.context.isAdmin) return;
+  try {
+    store.set({ updateStatus: await fetchUpdateStatus() });
+  } catch {
+    // 非管理员或服务端未启用热更新时静默忽略。
+  }
+}
+
 async function loadMoreJobs(): Promise<void> {
   const cursor = store.get().jobsCursor;
   if (!cursor) return;
@@ -1063,8 +1073,24 @@ function handleClick(event: Event): void {
       void toggleMock();
       break;
     case "check-update":
-      showToast("热更新随 T15 接入；当前版本见关于");
+      void refreshUpdateStatus().then(() => {
+        const st = store.get().updateStatus;
+        showToast(st ? "当前版本 v" + st.current : "版本状态已刷新");
+      });
       break;
+    case "rollback-update": {
+      const s = store.get();
+      if (s.mock) {
+        showToast("Mock 模式下不执行回滚");
+        break;
+      }
+      if (!window.confirm("回滚到上一版？服务会短暂断开，随后自动刷新页面。")) break;
+      void rollbackUpdate().then((result) => {
+        showToast(result.message || "回滚已提交，服务正在重启");
+        window.setTimeout(() => window.location.reload(), 4000);
+      }).catch((error) => showToast("回滚失败：" + errorText(error)));
+      break;
+    }
     default:
       break;
   }
@@ -1337,9 +1363,11 @@ async function boot(): Promise<void> {
   appEl.addEventListener("dragend", () => { dragArchiveId = ""; dragJobId = ""; });
   window.setInterval(() => { void refreshJobs(); }, 1500);
   void refreshJobs();
+  void refreshUpdateStatus();
   window.addEventListener("hashchange", () => {
     const route = routeFromHash();
     if (route !== store.get().route) store.set({ route });
+    if (route === "settings") void refreshUpdateStatus();
   });
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
