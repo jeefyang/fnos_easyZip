@@ -1,4 +1,5 @@
 import type { AppState, ArchiveItem, FileNode } from "../types";
+import { ENCODINGS, PREVIEW_MAX_BYTES } from "../types";
 import { currentArchive } from "../store";
 import { findNode, fileSizeLabel } from "../archive";
 import {
@@ -68,10 +69,10 @@ function encodingBadge(archive: ArchiveItem): string {
     return '<span class="badge enc">手动 ' + esc(encodingLabel(archive.options.encoding)) + "</span>";
   }
   if (meta.needsFix) {
-    return '<span class="badge enc warn">疑似 ' + esc(encodingLabel(meta.detected)) + "</span>";
+    return '<span class="badge enc">' + esc(encodingLabel(meta.detected)) + "·已修复</span>";
   }
   if (meta.detected && meta.detected !== "utf-8" && meta.confidence >= 0.5) {
-    return '<span class="badge enc">' + esc(encodingLabel(meta.detected)) + "</span>";
+    return '<span class="badge enc warn">疑似 ' + esc(encodingLabel(meta.detected)) + "</span>";
   }
   return "";
 }
@@ -108,9 +109,8 @@ function treeRows(nodes: FileNode[], depth: number, selectedId: string | null): 
 }
 
 function encodingSelect(current: string): string {
-  const choices = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
   return '<select class="select small-select" data-field="encoding" title="文件名编码">' +
-    choices.map((value) => '<option value="' + value + '"' + (current === value ? " selected" : "") + ">" +
+    ENCODINGS.map((value) => '<option value="' + value + '"' + (current === value ? " selected" : "") + ">" +
       esc(encodingLabel(value)) + "</option>").join("") + "</select>";
 }
 
@@ -123,7 +123,9 @@ function previewPane(s: AppState, archive: ArchiveItem): string {
       '<button class="btn small ghost preview-close" data-action="preview-toggle">关闭</button></div>'
     : "";
   if (!node) {
-    return '<div class="preview-pane"><div class="preview-empty">' + icon("file") +
+    return '<div class="preview-pane"><div class="preview-h"><b>预览</b>' +
+      '<button class="btn small ghost preview-close" data-action="preview-toggle">关闭</button></div>' +
+      '<div class="preview-empty">' + icon("file") +
       "<p>选择左侧文件查看内容</p><small>预览不会解压到磁盘</small></div></div>";
   }
   if (node.kind === "dir") {
@@ -141,12 +143,12 @@ function previewPane(s: AppState, archive: ArchiveItem): string {
     if (preview.kind === "text") {
       body = '<pre class="preview-text">' + esc(preview.content || "") + "</pre>" +
         (preview.encoding ? '<p class="preview-note">按 ' + esc(encodingLabel(preview.encoding)) + " 解码</p>" : "") +
-        (preview.truncated ? '<p class="preview-note">内容过大，已截断显示前 256 KiB</p>' : "");
+        (preview.truncated ? '<p class="preview-note">内容过大，已截断显示前 ' + fmtBytes(PREVIEW_MAX_BYTES) + "</p>" : "");
     } else if (preview.kind === "image") {
       const mime = preview.mime || "image/png";
       body = '<div class="preview-image"><img class="preview-img" alt="' + esc(preview.name || node.name) +
         '" src="data:' + esc(mime) + ";base64," + esc(preview.content || "") + '">' +
-        (preview.truncated ? "<small>图片较大，仅预览前 256 KiB，可能显示不全</small>" : "") + "</div>";
+        (preview.truncated ? "<small>图片较大，仅预览前 " + fmtBytes(PREVIEW_MAX_BYTES) + "，可能显示不全</small>" : "") + "</div>";
     } else {
       body = '<div class="preview-empty">' + icon("image") + "<p>二进制文件</p><small>" +
         esc(preview.mime || "application/octet-stream") + " · " +
@@ -199,9 +201,8 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
   const deleteChecked = deleteValues.size ? deleteValues.has(true) : Boolean(current?.options.deleteSource);
   const encodings = [...new Set(batch.map((archive) => archive.options.encoding))];
   const encoding = encodings.length === 1 ? encodings[0] : "";
-  const encodingChoices = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
   const encodingOptions = (encoding ? "" : '<option value="" selected>混合（保持不变）</option>') +
-    encodingChoices.map((value) => '<option value="' + value + '"' + (encoding === value ? " selected" : "") + ">" +
+    ENCODINGS.map((value) => '<option value="' + value + '"' + (encoding === value ? " selected" : "") + ">" +
       esc(encodingLabel(value)) + "</option>").join("");
   const destInput = s.extract.destMode === "custom"
     ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">' +

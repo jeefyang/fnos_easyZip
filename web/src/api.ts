@@ -2,6 +2,7 @@ import type {
   ArchiveItem, Bootstrap, CompressState, EntriesPage, ExtractDefaults, FsEntry, Job, Prefs,
   PreviewData, ScanPackage, VaultEntry
 } from "./types";
+import { PREVIEW_MAX_BYTES } from "./types";
 import {
   mockAddVault, mockBootstrap, mockCancelJob, mockClearFinished,
   mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEntries, mockJobPassword,
@@ -210,7 +211,6 @@ export async function loadEntries(
     try {
       return mockEntries(path, opts.password);
     } catch (error) {
-      if (error instanceof ApiError) throw error;
       const candidate = error as { code?: string; message?: string };
       if (candidate?.code) throw new ApiError(candidate.code, candidate.message || "读取失败");
       throw error;
@@ -229,14 +229,15 @@ export async function loadPreview(input: {
   encoding?: string;
   maxBytes?: number;
 }): Promise<PreviewData> {
+  const maxBytes = input.maxBytes ?? PREVIEW_MAX_BYTES;
   if (mockMode) return mockPreview(input.path, input.entryId);
   const query = new URLSearchParams({
     path: input.path,
-    entryId: String(input.entryId)
+    entryId: String(input.entryId),
+    maxBytes: String(maxBytes)
   });
   if (input.password) query.set("password", input.password);
   if (input.encoding && input.encoding !== "auto") query.set("encoding", input.encoding);
-  if (input.maxBytes) query.set("maxBytes", String(input.maxBytes));
   return request<PreviewData>("/api/archives/preview?" + query.toString());
 }
 

@@ -30,6 +30,8 @@ const (
 
 	defaultPreviewBytes = 256 << 10
 	maxPreviewBytes     = 1 << 20
+	// 预览会先把整条解到临时目录，超过此大小的条目不预览，避免撑爆 /tmp。
+	maxPreviewEntryBytes = 64 << 20
 )
 
 // ArchiveEngine 是条目列表与内容预览需要的最小引擎接口，*engine.Manager 直接满足。
@@ -220,15 +222,21 @@ func (s *Server) resolveManualEncoding(w http.ResponseWriter, r *http.Request, u
 }
 
 type archivePreviewData struct {
-	EntryID   int    `json:"entryId"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"` // text | image | binary
-	MIME      string `json:"mime"`
-	Encoding  string `json:"encoding,omitempty"`
-	Content   string `json:"content,omitempty"`
-	Base64    bool   `json:"base64,omitempty"`
-	Size      int64  `json:"size"`
-	Truncated bool   `json:"truncated"`
+	EntryID        int     `json:"entryId"`
+	Name           string  `json:"name"`
+	NameRaw        []byte  `json:"nameRaw"`
+	NameDisplay    string  `json:"nameDisplay"`
+	EncodingDet    string  `json:"encodingDetected"`
+	Confidence     float64 `json:"confidence"`
+	NeedsFix       bool    `json:"needsFix"`
+	EncodingManual bool    `json:"encodingManual"`
+	Kind           string  `json:"kind"` // text | image | binary
+	MIME           string  `json:"mime"`
+	Encoding       string  `json:"encoding,omitempty"`
+	Content        string  `json:"content,omitempty"`
+	Base64         bool    `json:"base64,omitempty"`
+	Size           int64   `json:"size"`
+	Truncated      bool    `json:"truncated"`
 }
 
 // handleArchivePreview 实现 SPEC §9.2 的单条目内容预览：按条目序号取一条，
@@ -272,11 +280,33 @@ func (s *Server) handleArchivePreview(w http.ResponseWriter, r *http.Request) {
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "文件夹不能预览", "选择一个文件")
 		return
 	}
-	name := entry.Name
-	if manual != "" {
-		name = codepage.DisplayName(entry.NameRaw, manual)
+	if entry.Size > maxPreviewEntryBytes {
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "文件过大，暂不支持预览", "下载或解压后查看")
+		return
 	}
-	data := archivePreviewData{EntryID: entryID, Name: name, Size: entry.Size}
+	enc := codepage.DisplayEncoding(res.Encoding, res.Confidence)
+	detected, confidence, needsFix := res.Encoding, res.Confidence, res.NeedsFix
+	manualSet := manual != ""
+	if manualSet {
+		detected, confidence = manual, 1
+		enc = manual
+		if manual == "utf-8" {
+			enc = ""
+		}
+		needsFix = !utf8.Valid(entry.NameRaw)
+	}
+	display := codepage.DisplayName(entry.NameRaw, enc)
+	data := archivePreviewData{
+		EntryID:        entryID,
+		Name:           display,
+		NameRaw:        entry.NameRaw,
+		NameDisplay:    display,
+		EncodingDet:    detected,
+		Confidence:     confidence,
+		NeedsFix:       needsFix,
+		EncodingManual: manualSet,
+		Size:           entry.Size,
+	}
 
 	tmp, err := os.MkdirTemp("", "easyzip-preview-")
 	if err != nil {
@@ -290,7 +320,7 @@ func (s *Server) handleArchivePreview(w http.ResponseWriter, r *http.Request) {
 		Dest:      tmp,
 		Password:  password,
 		Entries:   []string{string(entry.NameRaw)},
-		Encrypted: password != "",
+		Encrypted: entry.Encrypted,
 	}, nil); err != nil {
 		FailApp(w, err)
 		return
@@ -309,7 +339,7 @@ func (s *Server) handleArchivePreview(w http.ResponseWriter, r *http.Request) {
 		data.Size = fi.Size()
 	}
 	data.Truncated = truncated
-	data.MIME, data.Kind = previewMIME(name)
+	data.MIME, data.Kind = previewMIME(display)
 	if data.Kind == "text" {
 		if truncated {
 			buf = trimIncompleteUTF8(buf)
@@ -349,8 +379,8 @@ func parsePreviewBytes(raw string) (int, bool) {
 	return v, true
 }
 
-// extractedFile 优先按条目原始名定位落盘文件，找不到时退回临时目录里的第一个文件。
-// 条目名先过 paths.SanitizeEntry，避免用 ../ 或盘符读到临时目录之外。
+// extractedFile 优先按条目原始名定位落盘文件；名字被引擎清洗时，
+// 只有临时目录里恰好一个普通文件才接受，避免把别的残留物当预览。
 func extractedFile(root, rawName string) (string, error) {
 	if safe, ok := paths.SanitizeEntry(rawName); ok {
 		candidate := filepath.Join(root, filepath.FromSlash(safe))
@@ -359,19 +389,21 @@ func extractedFile(root, rawName string) (string, error) {
 		}
 	}
 	var found string
+	count := 0
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || found != "" || d.IsDir() {
+		if err != nil || d.IsDir() {
 			return nil
 		}
 		if d.Type().IsRegular() {
 			found = path
+			count++
 		}
 		return nil
 	})
 	if walkErr != nil {
 		return "", walkErr
 	}
-	if found == "" {
+	if count != 1 {
 		return "", os.ErrNotExist
 	}
 	return found, nil
@@ -407,6 +439,7 @@ func trimIncompleteUTF8(buf []byte) []byte {
 	return buf
 }
 
+// previewMIME 按扩展名给出预览类型；未知类型按二进制处理。
 func previewMIME(name string) (string, string) {
 	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
 	if mimeType == "" {

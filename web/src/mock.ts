@@ -181,14 +181,20 @@ function clone<T>(value: T): T {
 
 function withEntryIds(archive: ArchiveItem): ArchiveItem {
   let next = 0;
+  const files = clone(archive.files);
   const walk = (nodes: FileNode[]): void => {
     for (const node of nodes) {
       if (node.kind === "dir") walk(node.children || []);
-      else node.entryId = next++;
+      else {
+        node.entryId = next;
+        // 与 buildTree 的条目 id 对齐，刷新后仍能定位同一个条目。
+        node.id = "e-" + next;
+        next++;
+      }
     }
   };
-  walk(archive.files);
-  return { ...archive, loaded: archive.id !== "arc-secret" };
+  walk(files);
+  return { ...archive, files, loaded: archive.id !== "arc-secret" };
 }
 
 export function mockBootstrap(): Bootstrap {

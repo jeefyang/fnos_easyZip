@@ -1,6 +1,11 @@
 export type Route = "extract" | "compress" | "queue" | "settings";
 export type Theme = "light" | "dark";
 export type Encoding = "auto" | "gb18030" | "big5" | "cp932" | "cp949" | "cp1252" | "cp437";
+
+export const ENCODINGS: Encoding[] = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
+
+// 与后端 httpapi.defaultPreviewBytes 保持一致，界面文案与请求共用。
+export const PREVIEW_MAX_BYTES = 256 * 1024;
 export type JobKind = "extract" | "compress";
 export type JobState =
   | "queued"
@@ -16,6 +21,12 @@ export type DestMode = "here" | "custom";
 export interface PreviewData {
   entryId?: number;
   name?: string;
+  nameRaw?: string;
+  nameDisplay?: string;
+  encodingDetected?: string;
+  confidence?: number;
+  needsFix?: boolean;
+  encodingManual?: boolean;
   kind: "text" | "image" | "binary";
   mime?: string;
   content?: string;

@@ -140,11 +140,11 @@ function fileBase(path: string): string {
   return parts.pop() || path;
 }
 
-function newArchive(path: string, size: number, volumes?: { first: number; total: number }): ArchiveItem {
+function newArchive(path: string, size: number, volumes?: { first: number; total: number }, name?: string): ArchiveItem {
   const s = store.get();
   return {
     id: "arc-" + path,
-    name: fileBase(path),
+    name: name || fileBase(path),
     path,
     format: guessFormat(path),
     sizeBytes: size,
@@ -161,7 +161,7 @@ function newArchive(path: string, size: number, volumes?: { first: number; total
 }
 
 function archiveFromScan(pkg: ScanPackage): ArchiveItem {
-  return newArchive(pkg.path, pkg.size, pkg.isVolume ? { first: 1, total: pkg.total } : undefined);
+  return newArchive(pkg.path, pkg.size, pkg.isVolume ? { first: 1, total: pkg.total } : undefined, pkg.name);
 }
 
 interface TreeDraft {
@@ -225,10 +225,11 @@ function openPasswordPrompt(archiveId: string, message: string): void {
   });
 }
 
-async function refreshArchive(id: string): Promise<void> {
+async function refreshArchive(id: string, keepPreview = false): Promise<void> {
   const s = store.get();
   const archive = s.inbox.find((item) => item.id === id);
   if (!archive) return;
+  const keepPreviewId = keepPreview ? s.previewEntryId : null;
   patchArchive(id, { loading: true, error: undefined });
   try {
     const page = await loadEntries(archive.path, {
@@ -253,7 +254,12 @@ async function refreshArchive(id: string): Promise<void> {
       error: undefined
     });
     if (selected?.id === id) {
-      store.set({ previewEntryId: null, previewLoading: false });
+      if (keepPreviewId) {
+        store.set({ previewEntryId: keepPreviewId, previewOpen: true, previewLoading: true });
+        void openPreview(keepPreviewId);
+      } else {
+        store.set({ previewEntryId: null, previewLoading: false });
+      }
     }
   } catch (error) {
     if (error instanceof ApiError && (error.code === "PASSWORD_REQUIRED" || error.code === "PASSWORD_WRONG")) {
@@ -324,11 +330,9 @@ async function navigatePicker(path: string): Promise<void> {
 
 function openPicker(mode: "file" | "folder", purpose: "add" | "dest"): void {
   const s = store.get();
-  const start = purpose === "dest" && s.extract.dest
+  const start = (purpose === "dest" || s.extract.destMode === "custom") && s.extract.dest
     ? s.extract.dest
-    : s.extract.destMode === "custom" && s.extract.dest
-      ? s.extract.dest
-      : (s.context.accessibleFolders[0] || s.prefs.defaultDir || "/");
+    : (s.context.accessibleFolders[0] || s.prefs.defaultDir || "/");
   store.set({
     picker: { open: true, mode, purpose, path: start, entries: [], loading: true, error: null, selected: [] }
   });
@@ -365,14 +369,16 @@ async function confirmPicker(): Promise<void> {
   }
   try {
     const result = await scanFolder(picker.path);
-    const archives = result.packages.map(archiveFromScan);
+    const usable = result.packages.filter((pkg) => !pkg.missingFirst && !(pkg.missing && pkg.missing.length));
+    const skipped = result.packages.length - usable.length;
+    const archives = usable.map(archiveFromScan);
     if (!archives.length) {
-      showToast("这个目录第一层没有压缩包");
+      showToast(skipped ? "这个目录的压缩包都缺卷，未加入" : "这个目录第一层没有压缩包");
       return;
     }
     const added = insertArchives(archives);
     closePicker();
-    if (added) showToast("已扫描到 " + added + " 个包");
+    if (added) showToast("已扫描到 " + added + " 个包" + (skipped ? "，跳过 " + skipped + " 个缺卷包" : ""));
   } catch (error) {
     showToast("扫描失败：" + errorText(error));
   }
@@ -385,7 +391,7 @@ async function startExtract(): Promise<void> {
     showToast("先勾选要解压的包");
     return;
   }
-  const notReady = batch.find((archive) => !archive.loaded);
+  const notReady = batch.find((archive) => archive.loading && !archive.loaded);
   if (notReady) {
     showToast("还在读取 " + notReady.name + "，稍后再试");
     return;
@@ -393,9 +399,9 @@ async function startExtract(): Promise<void> {
   try {
     const { jobs, rejected } = await createExtractJobs(batch, s.extract);
     if (rejected.length) {
-      const first = rejected[0];
-      showToast("已加入 " + jobs.length + " 个；" + rejected.length + " 个被拒绝：" +
-        (first.message || first.path || first.code || "未知原因"));
+      const reasons = rejected.slice(0, 3).map((item) => item.message || item.path || item.code || "未知原因");
+      const more = rejected.length > reasons.length ? " 等" : "";
+      showToast("已加入 " + jobs.length + " 个；拒绝 " + rejected.length + " 个：" + reasons.join("；") + more);
     } else {
       showToast("已加入队列：" + jobs.length + " 个解压任务");
     }
@@ -832,12 +838,12 @@ function handleChange(event: Event): void {
         ...archive,
         options: { ...archive.options, encoding }
       }));
-      store.set({ previewEntryId: null, previewLoading: false, previewOpen: false });
       for (const archive of batch) {
-        if (!archive.fingerprint || s.mock) continue;
-        void rememberEncoding(archive.fingerprint, encoding)
-          .then(() => refreshArchive(archive.id))
-          .catch((error) => showToast("保存编码失败：" + errorText(error)));
+        const reload = () => refreshArchive(archive.id, true);
+        const done = !s.mock && archive.fingerprint
+          ? rememberEncoding(archive.fingerprint, encoding).then(reload)
+          : reload();
+        void Promise.resolve(done).catch((error) => showToast("保存编码失败：" + errorText(error)));
       }
       break;
     }
@@ -1006,6 +1012,9 @@ async function boot(): Promise<void> {
         store.set({ passwordPrompt: { open: false, archiveId: "", message: "", password: "", save: false } });
       } else if (s.picker.open) {
         closePicker();
+      } else if (s.previewOpen) {
+        previewSeq += 1;
+        store.set({ previewOpen: false, previewEntryId: null, previewLoading: false });
       }
       return;
     }

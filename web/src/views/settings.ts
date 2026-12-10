@@ -1,4 +1,5 @@
 import type { AppState } from "../types";
+import { ENCODINGS } from "../types";
 import { encodingLabel, esc, fmtWhen, icon, switchEl } from "../ui";
 
 function pageHead(): string {
@@ -10,7 +11,7 @@ function generalCard(s: AppState): string {
   const p = s.prefs;
   const concurrencyOptions = [1, 2, 3, 4].map((value) =>
     '<option value="' + value + '"' + (s.concurrency === value ? " selected" : "") + ">" + value + "</option>").join("");
-  const encodings = ["auto", "gb18030", "big5", "cp932", "cp949", "cp1252", "cp437"];
+  const encodings = ENCODINGS;
   const encodingOptions = encodings.map((value) =>
     '<option value="' + value + '"' + (p.encoding === value ? " selected" : "") + ">" +
     esc(encodingLabel(value)) + "</option>").join("");

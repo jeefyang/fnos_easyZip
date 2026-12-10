@@ -305,6 +305,9 @@ func TestArchivePreviewRejectsDirAndBadIndex(t *testing.T) {
 
 func TestArchivePreviewPassesPassword(t *testing.T) {
 	s, lister, archive := newArchiveServer(t)
+	lister.res.Entries = []engine.Entry{{
+		Name: "normal.txt", NameRaw: []byte("normal.txt"), Size: 1, Encrypted: true,
+	}}
 	lister.extract = func(_ context.Context, req engine.ExtractRequest) error {
 		return os.WriteFile(filepath.Join(req.Dest, req.Entries[0]), []byte("x"), 0o600)
 	}
