@@ -74,6 +74,7 @@ func audit(fpkPath, lockPath string) error {
 		"vendor/libarchive/linux-x64/bsdtar",
 		"vendor/libarchive/linux-x64/COPYING",
 		"licenses/NOTICE.md",
+		"licenses/100zip-LICENSE",
 		"licenses/zlib-LICENSE",
 		"licenses/bzip2-LICENSE",
 		"licenses/lz4-LICENSE",

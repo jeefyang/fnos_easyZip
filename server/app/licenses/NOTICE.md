@@ -24,6 +24,11 @@
 - sha256：`007855f7198817182f63738cb6c391a0157723ab7af9a8dff2d99460ee67cc94`
 - 许可：BSD-2-Clause，全文见同目录 `COPYING`。
 
+## 应用许可
+
+- easyzip 以 100zip v0.5.20（MIT）为代码底座，许可全文见 `licenses/100zip-LICENSE`。
+- 100zip v0.5.23 起为 Proprietary；本项目只使用 v0.5.20 的 MIT 代码。
+
 ## 静态依赖与运行库
 
 - zlib 1.3.1、bzip2 1.0.8、lz4 1.10.0、zstd 1.5.7：许可全文见 `licenses/`。
