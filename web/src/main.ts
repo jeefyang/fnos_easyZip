@@ -708,11 +708,22 @@ async function startExtract(): Promise<void> {
     showToast("已加入队列：" + jobs.length + " 个解压任务");
   }
   if (!jobs.length) return;
+  // 已受理的包从入箱移除；被拒绝的仍留在界面，方便改正后重试。
+  const rejectedPaths = new Set(rejected.map((item) => item.path).filter((path): path is string => Boolean(path)));
+  const doneIds = new Set(batch.filter((archive) => !rejectedPaths.has(archive.path)).map((archive) => archive.id));
+  const inbox = store.get().inbox.filter((archive) => !doneIds.has(archive.id));
+  const selectedIds = store.get().selectedIds.filter((id) => !doneIds.has(id));
   store.set({
     jobs: [...jobs, ...store.get().jobs],
+    inbox,
+    selectedIds,
+    currentId: inbox.find((archive) => selectedIds.includes(archive.id))?.id || inbox[0]?.id || "",
+    extract: { ...store.get().extract, password: "" },
     queueFilter: "all",
     previewOpen: false,
-    previewEntryId: null
+    previewEntryId: null,
+    previewLoading: false,
+    filesOpen: false
   });
   navigate("queue");
 }
@@ -769,7 +780,12 @@ async function startCompress(): Promise<void> {
   }
   store.set({ submittingCompress: false });
   if (created.length) {
-    store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "all" });
+    const current = store.get().compress;
+    // 全部受理后清空本次压缩表单；部分失败时保留来源与参数，方便重试。
+    const cleared = created.length === tasks.length
+      ? { ...current, sources: [], name: "", password: "", password2: "", split: "0", testAfter: false, separate: false, savePassword: true }
+      : current;
+    store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "all", compress: cleared });
     navigate("queue");
     if (c.password && c.savePassword) {
       const title = c.name.trim() || sourceBaseName(c.sources[0]);
@@ -1394,6 +1410,18 @@ function handleChange(event: Event): void {
     store.set({ picker: { ...s.picker, selected } });
     return;
   }
+  if (action === "vault-category") {
+    const s = store.get();
+    const entry = s.vault.find((item) => item.id === (input.dataset.id || ""));
+    if (!entry) return;
+    const category = input.value.trim();
+    void addVaultEntry(entry.name, entry.password, category ? [category] : [], true).then((updated) => {
+      const current = store.get();
+      store.set({ vault: current.vault.map((item) => item.id === updated.id ? updated : item) });
+      showToast(category ? "已移到分类：" + category : "已设为未分类");
+    }).catch((error) => showToast("修改分类失败：" + errorText(error)));
+    return;
+  }
   if (input.id === "vault-import") {
     const file = input.files?.[0];
     input.value = "";
@@ -1457,6 +1485,14 @@ function handleChange(event: Event): void {
     case "save-password":
       store.set({ extract: { ...s.extract, savePassword: input.checked } });
       break;
+    case "vault-password": {
+      const entry = s.vault.find((item) => item.id === input.value);
+      if (!entry) return;
+      store.set({ extract: { ...s.extract, password: entry.password } });
+      const category = entry.tags[0];
+      showToast("已填入密码库条目：" + entry.name + (category ? "（" + category + "）" : ""));
+      break;
+    }
     case "dest":
       store.set({ extract: { ...s.extract, dest: input.value } });
       break;
@@ -1625,17 +1661,19 @@ function handleSubmit(event: Event): void {
   if (formKind === "vault-add") {
     const nameField = form.elements.namedItem("name");
     const passwordField = form.elements.namedItem("password");
+    const categoryField = form.elements.namedItem("category");
     const name = nameField instanceof HTMLInputElement ? nameField.value.trim() : "";
     const password = passwordField instanceof HTMLInputElement ? passwordField.value : "";
+    const category = categoryField instanceof HTMLInputElement ? categoryField.value.trim() : "";
     if (!name || !password) {
       showToast("名称和密码都不能为空");
       return;
     }
-    void addVaultEntry(name, password).then((entry) => {
+    void addVaultEntry(name, password, category ? [category] : []).then((entry) => {
       const s = store.get();
       store.set({ vault: [...s.vault, entry] });
       form.reset();
-      showToast("已加入密码库");
+      showToast(category ? "已加入密码库：" + category : "已加入密码库");
     }).catch((error) => showToast("新增密码失败：" + errorText(error)));
   }
 }

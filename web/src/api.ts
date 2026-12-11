@@ -362,11 +362,16 @@ export async function rememberEncoding(fingerprint: string, encoding: string): P
   });
 }
 
-export async function addVaultEntry(name: string, password: string, overwrite = false): Promise<VaultEntry> {
-  if (mockMode) return mockAddVault(name, password);
+export async function addVaultEntry(
+  name: string,
+  password: string,
+  tags: string[] = [],
+  overwrite = false
+): Promise<VaultEntry> {
+  if (mockMode) return mockAddVault(name, password, tags, overwrite);
   const data = await request<{ entry?: VaultEntry }>("/api/vault", {
     method: "POST",
-    body: JSON.stringify({ name, password, overwrite })
+    body: JSON.stringify({ name, password, tags, overwrite })
   });
   if (!data.entry) throw new Error("服务端没有返回条目");
   return normalizeVaultEntry(data.entry);

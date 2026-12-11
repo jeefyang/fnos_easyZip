@@ -367,6 +367,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .vault-secret { max-width: 126px; overflow: hidden; text-overflow: ellipsis; padding: 3px 6px; border-radius: 5px; background: var(--soft); color: var(--muted); font: 11px var(--mono); white-space: nowrap; }
 .vault-add { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
 .vault-add input { flex: 1; min-width: 100px; height: 30px; font-size: 12px; }
+.vault-add .vault-cat { flex: 0 1 120px; }
+.vault-cat-select { width: 104px; height: 26px; font-size: 11px; flex: none; }
 .folder-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0; }
 .folder-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 7px; border: 1px solid var(--line2); border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 11px; }
 .folder-chip .ic { width: 13px; height: 13px; }

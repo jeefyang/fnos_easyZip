@@ -38,12 +38,17 @@ function generalCard(s: AppState): string {
 }
 
 function vaultCard(s: AppState): string {
+  const categories = [...new Set(s.vault.flatMap((entry) => entry.tags))];
   const rows = s.vault.length
     ? s.vault.map((entry) => {
       const revealed = s.revealedVaultIds.includes(entry.id);
+      const categoryOptions = '<option value="">未分类</option>' + categories.map((tag) =>
+        '<option value="' + esc(tag) + '"' + (entry.tags[0] === tag ? " selected" : "") + ">" + esc(tag) + "</option>").join("");
       return '<div class="vault-row"><div class="vault-main"><b>' + esc(entry.name) + "</b><small>" +
         (entry.tags.length ? entry.tags.map((tag) => "#" + esc(tag)).join(" ") + " · " : "") +
         (entry.lastUsedAt ? "上次使用 " + fmtWhen(entry.lastUsedAt) : "尚未使用") + "</small></div>" +
+        '<select class="select vault-cat-select" data-action="vault-category" data-id="' + esc(entry.id) + '" title="分类">' +
+        categoryOptions + "</select>" +
         '<code class="vault-secret">' + (revealed ? esc(entry.password) : "••••••••") + "</code>" +
         '<button class="icon-btn" data-action="vault-reveal" data-id="' + esc(entry.id) + '" title="' +
         (revealed ? "隐藏" : "显示") + '">' + icon(revealed ? "eyeOff" : "eye") + "</button>" +
@@ -53,6 +58,9 @@ function vaultCard(s: AppState): string {
         icon("trash") + "</button></div>";
     }).join("")
     : '<div class="empty-hint">' + icon("lock") + "<span>密码库还是空的，添加常用密码。</span></div>";
+  const categoryList = categories.length
+    ? '<datalist id="vault-categories">' + categories.map((tag) => '<option value="' + esc(tag) + '">').join("") + "</datalist>"
+    : "";
   return '<section class="card settings-card" id="vault-card">' +
     '<div class="card-h"><div><b>密码库</b> <span class="muted">' + s.vault.length + " 条</span></div>" +
     '<span class="badge soft">本地加密</span></div>' +
@@ -60,13 +68,15 @@ function vaultCard(s: AppState): string {
     '<form class="vault-add" data-form="vault-add">' +
     '<input type="text" name="name" placeholder="名称，如 家里 NAS" autocomplete="off">' +
     '<input type="password" name="password" placeholder="密码" autocomplete="new-password">' +
+    '<input type="text" name="category" class="vault-cat" list="vault-categories" placeholder="分类（可选）" autocomplete="off">' +
+    categoryList +
     '<button class="btn small" type="submit">' + icon("plus") + "新增</button></form>" +
     '<div class="vault-tools">' +
     '<label class="btn small ghost" for="vault-import">' + icon("plus") + "导入 JSON/CSV/TXT</label>" +
     '<input id="vault-import" type="file" accept=".json,.csv,.txt" hidden>' +
     '<button class="btn small ghost" data-action="vault-export">导出 JSON</button>' +
     "</div>" +
-    '<p class="tiny">解压时密码经 stdin 传给引擎；界面默认只显示掩码。导出文件包含明文密码。</p>' +
+    '<p class="tiny">分类可留空；同名条目按名称区分。解压时密码经 stdin 传给引擎；界面默认只显示掩码。导出文件包含明文密码。</p>' +
     "</section>";
 }
 

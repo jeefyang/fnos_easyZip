@@ -231,6 +231,26 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">' +
       '<button class="btn small" data-action="pick-dest" data-target="extract">选择…</button>'
     : '<span class="hint">单根包自动落到包旁，非单根落到 &lt;包名&gt;/</span>';
+  const vaultGroups = new Map<string, typeof s.vault>();
+  for (const entry of s.vault) {
+    const category = entry.tags[0] || "未分类";
+    const list = vaultGroups.get(category) || [];
+    list.push(entry);
+    vaultGroups.set(category, list);
+  }
+  const orderedGroups = [...vaultGroups.entries()].sort(([a], [b]) => {
+    if (a === "未分类") return 1;
+    if (b === "未分类") return -1;
+    return a.localeCompare(b, "zh-CN");
+  });
+  const vaultPick = s.vault.length
+    ? '<select class="select small-select vault-pick" data-field="vault-password" title="从密码库选择密码">' +
+      '<option value="">从密码库选择…</option>' +
+      orderedGroups.map(([category, entries]) => '<optgroup label="' + esc(category) + '">' +
+        entries.map((entry) => '<option value="' + esc(entry.id) + '">' + esc(entry.name) + "</option>").join("") +
+        "</optgroup>").join("") +
+      "</select>"
+    : '<select class="select small-select vault-pick" disabled title="密码库为空"><option>密码库为空</option></select>';
   return '<section class="card options">' +
     '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +
     '<div class="scope-row"><span class="label">作用范围</span><div class="segmented">' +
@@ -248,7 +268,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     '<span class="fixed-value">自动加序号 X (2)</span></div>' +
     '<div class="opt-row password-opt"><div class="opt-copy"><b>统一密码</b><small>可选；先试这个，失败再走密码库</small></div>' +
     '<div class="password-field"><input type="password" data-field="password" value="' + esc(s.extract.password) +
-    '" placeholder="可选，先试这个密码" autocomplete="off">' +
+    '" placeholder="可选，先试这个密码" autocomplete="off">' + vaultPick +
     '<div class="vault-toggle">' + switchEl({ field: "try-vault", checked: s.extract.tryVault }) +
     "<span>密码库自动尝试</span></div>" +
     '<div class="vault-toggle">' + switchEl({ field: "save-password", checked: s.extract.savePassword }) +

@@ -322,12 +322,21 @@ export function mockClearFinished(): number {
   return before - db.jobs.length;
 }
 
-export function mockAddVault(name: string, password: string): VaultEntry {
+export function mockAddVault(name: string, password: string, tags: string[] = [], overwrite = false): VaultEntry {
+  const cleanName = name.trim() || "未命名密码";
+  if (overwrite) {
+    const existing = db.vault.find((entry) => entry.name === cleanName);
+    if (existing) {
+      existing.password = password;
+      existing.tags = [...tags];
+      return clone(existing);
+    }
+  }
   const entry: VaultEntry = {
     id: "vault-" + Date.now(),
-    name: name.trim() || "未命名密码",
+    name: cleanName,
     password,
-    tags: ["手动"],
+    tags: [...tags],
     note: "",
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
