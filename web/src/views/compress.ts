@@ -48,7 +48,8 @@ function formatCard(s: AppState): string {
   return '<section class="card form-card">' +
     '<div class="form-h"><h3>压缩文件</h3><span class="badge soft">' + formatLabel(c.format) + " · " + levelLabel(c.level) + "</span></div>" +
     '<div class="form-row"><label>文件名</label><div class="name-field">' +
-    '<input type="text" data-field="compress-name" value="' + esc(c.name) + '" placeholder="未命名">' +
+    '<input type="text" data-field="compress-name" value="' + esc(c.name) + '" placeholder="未命名"' +
+    (c.separate ? ' disabled title="已开启每个来源单独打包"' : "") + ">" +
     '<span class="suffix">.' + esc(c.format) + "</span></div></div>" +
     '<div class="form-row"><label>格式</label><select class="select" data-field="compress-format">' + formatOptions + "</select></div>" +
     '<div class="form-row"><label>压缩率</label><div class="segmented">' +
@@ -73,7 +74,9 @@ function securityCard(s: AppState): string {
   return '<section class="card form-card">' +
     '<div class="form-h"><h3>加密与分卷</h3><span class="badge soft">可选</span></div>' +
     '<div class="form-row"><label>密码</label><input type="password" data-field="compress-password" value="' +
-    esc(c.password) + '" placeholder="留空不加密"' + (cryptoAllowed ? "" : " disabled") + "></div>" +
+    esc(c.password) + '" placeholder="留空不加密"' + (cryptoAllowed ? "" : " disabled") + ">" +
+    (cryptoAllowed && c.password ? '<label class="checkline"><input type="checkbox" data-field="compress-save-password"' +
+      (c.savePassword ? " checked" : "") + "> 存入密码库</label>" : "") + "</div>" +
     '<div class="form-row"><label>确认密码</label><input type="password" data-field="compress-password2" value="' +
     esc(c.password2) + '" placeholder="再输一次"' + (cryptoAllowed ? "" : " disabled") + ">" +
     (mismatch ? '<span class="field-error">两次密码不一致</span>' : "") + "</div>" +
@@ -111,6 +114,7 @@ export function renderCompress(s: AppState): string {
     "<span>" + formatLabel(c.format) + " · " + levelLabel(c.level) + " · " +
     (c.split === "0" ? "不分卷" : "分卷 " + c.split) + "</span></div>" +
     '<span class="grow"></span><button class="btn primary lg" data-action="start-compress"' +
-    (canStart ? "" : " disabled") + ">" + icon("play") + "开始压缩</button></div>" +
+    (canStart && !s.submittingCompress ? "" : " disabled") + ">" + icon("play") +
+    (s.submittingCompress ? "正在提交…" : "开始压缩") + "</button></div>" +
     "</div></div></div>";
 }

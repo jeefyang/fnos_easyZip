@@ -50,7 +50,7 @@ func (m *Manager) RetryDeleteSource(ctx context.Context, uid int, id string, isA
 	owner := j.OwnerUID
 	m.mu.Unlock()
 
-	deleted, warnings, delErr := m.svc.DeleteSource(ctx, uid, group)
+	deleted, warnings, delErr := m.svc.DeleteSource(ctx, owner, group)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

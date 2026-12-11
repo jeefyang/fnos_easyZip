@@ -38,11 +38,14 @@ function tabbar(s: AppState): string {
 
 function appbar(s: AppState): string {
   return '<header class="appbar">' +
-    '<div class="applogo">EZ</div>' +
+    '<div class="applogo"><img src="./easyzip.svg" alt="" aria-hidden="true"></div>' +
     '<div class="apptitle"><b>智能解压</b><small>easyzip · v' + esc(s.context.version.app) + "</small></div>" +
     '<span class="grow"></span>' +
-    '<button class="mode-chip ' + (s.mock ? "mock" : "live") + '" data-action="toggle-mock" title="切换 Mock / 真实 API">' +
-    '<span class="mode-dot"></span>' + (s.mock ? "Mock" : "Live") + "</button>" +
+    (import.meta.env.DEV || s.mock
+      ? '<button class="mode-chip ' + (s.mock ? "mock" : "live") + '" data-action="toggle-mock" title="切换 Mock / 真实 API">' +
+        '<span class="mode-dot"></span>' + (s.mock ? "Mock" : "Live") + "</button>"
+      : "") +
+    (s.apiOffline ? '<span class="mode-chip offline" title="已连续多次无法连接服务">连接中断</span>' : "") +
     '<span class="version-chip' + (s.versionMismatch ? " mismatch" : "") + '"' +
     (s.versionMismatch ? ' title="后端已更新，前端未同步；刷新页面或更新前端包"' : "") + ">v" +
     esc(s.context.version.app) + (s.versionMismatch ? " · 前端未同步" : "") + "</span>" +

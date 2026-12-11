@@ -63,10 +63,9 @@ h1, h2, h3, p { margin: 0; }
 }
 .applogo {
   width: 38px; height: 38px; border-radius: 12px; flex: none;
-  display: grid; place-items: center; color: #fff; font-weight: 800; letter-spacing: .5px;
-  background: linear-gradient(135deg, var(--accent), #82a8ff);
-  box-shadow: 0 4px 12px rgba(47, 107, 255, .22);
+  box-shadow: 0 4px 12px rgba(80, 76, 255, .24);
 }
+.applogo img { display: block; width: 100%; height: 100%; border-radius: inherit; }
 .apptitle { display: flex; flex-direction: column; min-width: 0; }
 .apptitle b { font-size: 15px; letter-spacing: .2px; }
 .apptitle small { color: var(--muted); font-size: 11px; margin-top: -1px; }
@@ -78,6 +77,7 @@ h1, h2, h3, p { margin: 0; }
 .mode-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .mode-chip.mock .mode-dot { background: var(--warn); }
 .mode-chip.live .mode-dot { background: var(--ok); }
+.mode-chip.offline { color: var(--warn); border-color: var(--warn); }
 .version-chip { font-size: 11px; color: var(--muted); }
 .version-chip.mismatch { color: var(--warn, #b45309); font-weight: 600; }
 
@@ -208,8 +208,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .files-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
 .files-title .ic { width: 16px; height: 16px; color: var(--muted); }
 .files-title .muted { font-size: 11px; }
-.selcount { font-size: 10px; color: var(--accent); background: var(--accentweak); padding: 2px 6px; border-radius: 5px; white-space: nowrap; }
 .files-actions { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
+.files-card.collapsed .files-bar { padding-bottom: 4px; }
+.files-hint { margin: 0; padding: 0 12px 12px; color: var(--muted); font-size: 11px; }
 .files-body { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); border-top: 1px solid var(--line2); min-height: 210px; }
 .files-body.solo { grid-template-columns: 1fr; min-height: 0; }
 .files-body.solo .tree { border-right: 0; }
@@ -253,6 +254,9 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .password-opt { flex-wrap: wrap; }
 .password-field input { width: 190px; }
 .vault-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.password-links { display: inline-flex; gap: 12px; width: 100%; justify-content: flex-end; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent); font-size: 11px; }
+.link-btn:hover { text-decoration: underline; }
 
 .startbar {
   position: static; z-index: 10; display: flex; align-items: center; gap: 12px;

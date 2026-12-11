@@ -67,7 +67,7 @@ function packageRow(s: AppState, archive: ArchiveItem): string {
     '<span class="fmt ' + formatClass(archive.format) + '">' + formatLabel(archive.format) + "</span>" +
     '<div class="pkg-body">' +
     '<div class="pkg-name">' + esc(archive.name) + volume + "</div>" +
-    '<div class="pkg-meta">' + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项" + esc(status) + "</div>" +
+    '<div class="pkg-meta">' + sizeLabel(archive) + " · " + itemCountLabel(archive) + esc(status) + "</div>" +
     "</div></div>";
 }
 
@@ -97,7 +97,7 @@ function packageHead(archive: ArchiveItem): string {
     '<div class="path">' + icon("folder") + esc(archive.path) + "</div></div>" +
     "</div>" +
     '<div class="pkg-head-meta">' + volume + encodingBadge(archive) +
-    "<span>" + fmtBytes(archive.sizeBytes) + " · " + archive.itemCount + " 项</span></div>" +
+    "<span>" + sizeLabel(archive) + " · " + itemCountLabel(archive) + "</span></div>" +
     '<div class="head-actions">' +
     '<button class="btn small ghost" data-action="reread">' + icon("refresh") + "重读</button>" +
     '<button class="btn small ghost" data-action="remove-current">' + icon("x") + "移除</button>" +
@@ -167,32 +167,45 @@ function previewPane(s: AppState, archive: ArchiveItem): string {
   return '<div class="preview-pane">' + head + body + "</div>";
 }
 
+function itemCountLabel(archive: ArchiveItem): string {
+  return archive.loaded ? archive.itemCount + " 项" : "未读取";
+}
+
+function sizeLabel(archive: ArchiveItem): string {
+  return archive.sizeBytes > 0 ? fmtBytes(archive.sizeBytes) : "大小未知";
+}
+
 function filesCard(s: AppState, archive: ArchiveItem): string {
-  const selected = s.fileSelection.length;
+  const open = s.filesOpen;
+  const toggle = '<button class="btn small' + (open ? " ghost" : " accent-ghost") + '" data-action="toggle-files">' +
+    icon(open ? "chevronDown" : "folder") + (open ? "收起" : "浏览包内文件") + "</button>";
+  const bar = '<div class="files-bar">' +
+    '<div class="files-title">' + icon("folder") + "<b>包内文件</b>" +
+    '<span class="muted">' + itemCountLabel(archive) + "</span></div>" +
+    '<div class="files-actions">' +
+    (open && archive.loaded ? '<button class="btn small ghost" data-action="preview-toggle">' + icon("eye") +
+      "预览 " + icon("chevronDown", s.previewOpen ? "rot" : "") + "</button>" : "") +
+    toggle + "</div></div>";
+  if (!open) {
+    return '<section class="card files-card collapsed">' + bar +
+      '<p class="files-hint">为节省性能默认不读取包内列表；需要预览时再展开。</p></section>';
+  }
   let body: string;
   if (archive.loading && !archive.loaded) {
     body = '<div class="tree-state">' + icon("clock") + "<span>正在读取包内文件…</span></div>";
   } else if (archive.error && !archive.loaded) {
     body = '<div class="tree-state error">' + icon("alert") + "<span>" + esc(archive.error) +
       '</span><button class="btn small" data-action="archive-retry" data-id="' + esc(archive.id) + '">重试</button></div>';
+  } else if (!archive.loaded) {
+    body = '<div class="tree-state">' + icon("info") + "<span>尚未读取包内列表</span></div>";
   } else if (!archive.files.length) {
-    body = '<div class="tree-state">' + icon("info") + "<span>这个包是空的，或条目尚未读取</span></div>";
+    body = '<div class="tree-state">' + icon("info") + "<span>这个包是空的</span></div>";
   } else {
     body = '<div class="files-body' + (s.previewOpen ? "" : " solo") + '">' +
       '<div class="tree">' + treeRows(archive.files, 0, s.previewEntryId) + "</div>" +
       (s.previewOpen ? previewPane(s, archive) : "") + "</div>";
   }
-  return '<section class="card files-card">' +
-    '<div class="files-bar">' +
-    '<div class="files-title">' + icon("folder") + "<b>包内文件</b>" +
-    '<span class="muted">' + archive.itemCount + " 项</span>" +
-    (archive.loaded ? '<span class="selcount">已选 ' + selected + "</span>" : "") + "</div>" +
-    '<div class="files-actions">' +
-    '<button class="btn small ghost" data-action="files-all">全选</button>' +
-    '<button class="btn small ghost" data-action="files-invert">反选</button>' +
-    '<button class="btn small accent-ghost" data-action="preview-toggle">' + icon("eye") +
-    "预览 " + icon("chevronDown", s.previewOpen ? "rot" : "") + "</button>" +
-    "</div></div>" + body + "</section>";
+  return '<section class="card files-card">' + bar + body + "</section>";
 }
 
 function scopeBatch(s: AppState, current: ArchiveItem | undefined): ArchiveItem[] {
@@ -202,6 +215,7 @@ function scopeBatch(s: AppState, current: ArchiveItem | undefined): ArchiveItem[
 
 function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
   const batch = scopeBatch(s, current);
+  const selectedCount = s.inbox.filter((archive) => s.selectedIds.includes(archive.id)).length;
   const smartValues = new Set(batch.map((archive) => archive.options.smartExtract));
   const smartMixed = smartValues.size > 1;
   const smartChecked = smartValues.size ? smartValues.has(true) : Boolean(current?.options.smartExtract);
@@ -221,7 +235,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +
     '<div class="scope-row"><span class="label">作用范围</span><div class="segmented">' +
     '<button class="seg' + (s.scope === "current" ? " on" : "") + '" data-action="scope" data-scope="current">当前包</button>' +
-    '<button class="seg' + (s.scope === "all" ? " on" : "") + '" data-action="scope" data-scope="all">全部 ' + batch.length + " 个</button>" +
+    '<button class="seg' + (s.scope === "all" ? " on" : "") + '" data-action="scope" data-scope="all">全部 ' + selectedCount + " 个</button>" +
     "</div></div>" +
     '<div class="dest-row"><span class="label">解压到</span><div class="segmented">' +
     '<button class="seg' + (s.extract.destMode === "here" ? " on" : "") + '" data-action="dest-mode" data-mode="here">各包所在目录</button>' +
@@ -236,7 +250,12 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     '<div class="password-field"><input type="password" data-field="password" value="' + esc(s.extract.password) +
     '" placeholder="可选，先试这个密码" autocomplete="off">' +
     '<div class="vault-toggle">' + switchEl({ field: "try-vault", checked: s.extract.tryVault }) +
-    "<span>密码库自动尝试</span></div></div></div>" +
+    "<span>密码库自动尝试</span></div>" +
+    '<div class="vault-toggle">' + switchEl({ field: "save-password", checked: s.extract.savePassword }) +
+    "<span>记住到密码库</span></div>" +
+    '<div class="password-links">' +
+    '<button class="link-btn" data-action="use-password">用此密码重读</button>' +
+    '<button class="link-btn" data-action="open-vault">查看密码库</button></div></div></div>' +
     '<div class="opt-row"><div class="opt-copy"><b>文件名编码</b><small>中文乱码时手动指定</small></div>' +
     '<select class="select small-select" data-field="encoding">' + encodingOptions + "</select></div>" +
     '<div class="opt-row"><div class="opt-copy"><b>成功后删除源包</b><small>整组源文件一起删除</small></div>' +
@@ -250,7 +269,9 @@ function recentCard(s: AppState): string {
   if (!job) return "";
   const meta = jobStateMeta(job.state);
   const detail = job.progress
-    ? job.progress.percent + "% · " + fmtBytes(job.progress.bytesDone) + " / " + fmtBytes(job.progress.bytesTotal)
+    ? job.progress.percent + "%" + (job.progress.bytesTotal > 0
+      ? " · " + fmtBytes(job.progress.bytesDone) + " / " + fmtBytes(job.progress.bytesTotal)
+      : "")
     : (job.dest || job.source[0] || "");
   return '<section class="card recent">' +
     '<div class="card-h"><b>最近</b><span class="grow"></span>' +
@@ -272,8 +293,10 @@ function startBar(s: AppState, current: ArchiveItem | undefined): string {
     (batch.length ? batch.length + " 个包待解压" : "先勾选要解压的包") + "</b>" +
     "<span>共 " + fmtBytes(total) + " · 并发 " + s.concurrency + " · 落点：" + esc(destText) + "</span></div>" +
     '<span class="grow"></span>' +
-    '<button class="btn primary lg" data-action="start-extract"' + (batch.length ? "" : " disabled") + ">" +
-    icon("play") + "开始解压" + (batch.length ? "（" + batch.length + "）" : "") + "</button></div>";
+    '<button class="btn primary lg" data-action="start-extract"' +
+    (batch.length && !s.submittingExtract ? "" : " disabled") + ">" +
+    icon("play") + (s.submittingExtract ? "正在提交…" : "开始解压" + (batch.length ? "（" + batch.length + "）" : "")) +
+    "</button></div>";
 }
 
 function workPanel(s: AppState, current: ArchiveItem | undefined): string {

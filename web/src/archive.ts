@@ -1,17 +1,4 @@
-import type { ArchiveItem, FileNode } from "./types";
-
-export function walkFiles(nodes: FileNode[], out: FileNode[] = []): FileNode[] {
-  for (const node of nodes) {
-    if (node.kind === "file") out.push(node);
-    if (node.children) walkFiles(node.children, out);
-  }
-  return out;
-}
-
-export function allFileIds(archive: ArchiveItem | undefined): string[] {
-  if (!archive) return [];
-  return walkFiles(archive.files).map((node) => node.id);
-}
+import type { FileNode } from "./types";
 
 export function findNode(nodes: FileNode[], id: string | null): FileNode | null {
   if (!id) return null;

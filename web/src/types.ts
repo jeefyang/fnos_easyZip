@@ -83,6 +83,7 @@ export interface ExtractDefaults {
   dest: string;
   password: string;
   tryVault: boolean;
+  savePassword: boolean;
 }
 
 export interface Progress {
@@ -265,6 +266,7 @@ export interface CompressState {
   level: number;
   password: string;
   password2: string;
+  savePassword: boolean;
   split: string;
   testAfter: boolean;
   dest: string;
@@ -327,12 +329,15 @@ export interface AppState extends Bootstrap {
   previewOpen: boolean;
   previewEntryId: string | null;
   previewLoading: boolean;
-  fileSelection: string[];
+  filesOpen: boolean;
   queueFilter: JobFilter;
   jobsCursor: string | null;
   detailJobId: string | null;
   revealedVaultIds: string[];
   toast: string | null;
+  apiOffline: boolean;
+  submittingExtract: boolean;
+  submittingCompress: boolean;
   extract: ExtractDefaults;
   compress: CompressState;
   picker: PickerState;

@@ -1,7 +1,7 @@
 import "./style.css";
 import type {
   AppState, ArchiveEntry, ArchiveItem, FileNode, Job, JobFilter, PickerPurpose, Prefs, Route,
-  ScanPackage, Theme
+  ScanPackage, Theme, VaultEntry
 } from "./types";
 import {
   addVaultEntry, ApiError, applyEncodingFix, authorizePaths, bootstrap as bootstrapApi, cancelJob, clearFinished,
@@ -11,7 +11,7 @@ import {
   scanFolder, setMockMode, submitJobPassword, uploadUpdate
 } from "./api";
 import { pickArchiveFiles, pickFolder, pickSourceFiles } from "./fnos";
-import { allFileIds, findNode } from "./archive";
+import { findNode } from "./archive";
 import {
   createStore, currentArchive, makeInitialState, routeFromHash, type Store
 } from "./store";
@@ -37,7 +37,8 @@ function errorText(error: unknown): string {
 function readMockPreference(): boolean {
   const query = new URLSearchParams(window.location.search).get("mock");
   if (query === "1") return true;
-  if (query === "0") return false;
+  // 生产构建不读取本地 Mock 偏好：避免把演示数据当成真实数据。
+  if (!import.meta.env.DEV) return false;
   try {
     const saved = window.localStorage.getItem("easyzip.mock");
     if (saved === "1") return true;
@@ -45,7 +46,7 @@ function readMockPreference(): boolean {
   } catch {
     // localStorage 在隐私模式下可能不可用，忽略即可。
   }
-  return import.meta.env.DEV;
+  return true;
 }
 
 function persistMockPreference(value: boolean): void {
@@ -105,9 +106,62 @@ function restoreFocus(snapshot: FocusSnapshot): void {
   }
 }
 
+interface FormFieldSnapshot {
+  key: string;
+  value: string;
+  checked: boolean;
+}
+
+function formFieldKey(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): string {
+  const form = el.form;
+  return [form?.dataset.form || "", form?.dataset.id || "", el.name || "", el.id || ""].join("|");
+}
+
+// 轮询会整页重建 DOM。没有被 state 接管的小表单（密码库新增、密码弹层等）
+// 必须在重建前后搬运输入值，否则用户输到一半的内容会丢。
+function captureFormFields(): FormFieldSnapshot[] {
+  const out: FormFieldSnapshot[] = [];
+  appEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    "form[data-form] input, form[data-form] textarea, form[data-form] select"
+  ).forEach((el) => {
+    if (el instanceof HTMLInputElement && el.type === "file") return;
+    out.push({
+      key: formFieldKey(el),
+      value: el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? "" : el.value,
+      checked: el instanceof HTMLInputElement ? el.checked : false
+    });
+  });
+  return out;
+}
+
+function restoreFormFields(snapshots: FormFieldSnapshot[]): void {
+  const byKey = new Map(snapshots.map((snapshot) => [snapshot.key, snapshot]));
+  appEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    "form[data-form] input, form[data-form] textarea, form[data-form] select"
+  ).forEach((el) => {
+    const snapshot = byKey.get(formFieldKey(el));
+    if (!snapshot) return;
+    if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+      el.checked = snapshot.checked;
+      return;
+    }
+    if (el.value !== snapshot.value) el.value = snapshot.value;
+  });
+}
+
+let composing = false;
+let renderDeferred = false;
+
 function render(): void {
+  if (composing) {
+    renderDeferred = true;
+    return;
+  }
   const state = store.get();
   const focus = captureFocus();
+  const formFields = captureFormFields();
+  const pickerList = appEl.querySelector<HTMLElement>(".picker-list");
+  const pickerScroll = pickerList?.scrollTop ?? 0;
   const advancedOpen = Array.from(appEl.querySelectorAll<HTMLDetailsElement>("details.advanced"),
     (details) => details.open);
   document.documentElement.dataset.theme = state.prefs.theme;
@@ -116,12 +170,15 @@ function render(): void {
   appEl.innerHTML = renderApp(state);
   const nextMain = appEl.querySelector<HTMLElement>(".main");
   if (nextMain) nextMain.scrollTop = scrollTop;
+  const nextPickerList = appEl.querySelector<HTMLElement>(".picker-list");
+  if (nextPickerList) nextPickerList.scrollTop = pickerScroll;
   appEl.querySelectorAll<HTMLInputElement>('input[data-indeterminate="1"]').forEach((input) => {
     input.indeterminate = true;
   });
   appEl.querySelectorAll<HTMLDetailsElement>("details.advanced").forEach((details, index) => {
     details.open = advancedOpen[index] ?? false;
   });
+  restoreFormFields(formFields);
   if (focus) restoreFocus(focus);
 }
 
@@ -173,10 +230,8 @@ function insertArchives(archives: ArchiveItem[]): number {
     currentId: first.id,
     previewOpen: false,
     previewEntryId: null,
-    previewLoading: false,
-    fileSelection: []
+    previewLoading: false
   });
-  fresh.forEach((archive) => void refreshArchive(archive.id));
   return fresh.length;
 }
 
@@ -216,7 +271,7 @@ function newArchive(path: string, size: number, volumes?: { first: number; total
       encoding: s.prefs.encoding
     },
     files: [],
-    loading: true
+    loading: false
   };
 }
 
@@ -590,8 +645,36 @@ async function confirmPicker(): Promise<void> {
   if (added !== null) closePicker();
 }
 
+function uniqueVaultName(name: string, vault: VaultEntry[]): string {
+  const base = name.trim() || "已保存密码";
+  const used = new Set(vault.map((entry) => entry.name));
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = base + " (" + i + ")";
+    if (!used.has(candidate)) return candidate;
+  }
+  return base + " " + Date.now();
+}
+
+// 用户输入过的密码默认记住：库里已有同一密码时不重复新增。
+async function rememberPassword(name: string, password: string, silent = false): Promise<boolean> {
+  if (!password) return false;
+  const current = store.get();
+  if (current.vault.some((entry) => entry.password === password)) return false;
+  try {
+    const entry = await addVaultEntry(uniqueVaultName(name, current.vault), password);
+    store.set({ vault: [...store.get().vault, entry] });
+    if (!silent) showToast("密码已存入密码库");
+    return true;
+  } catch (error) {
+    showToast("保存密码失败：" + errorText(error));
+    return false;
+  }
+}
+
 async function startExtract(): Promise<void> {
   const s = store.get();
+  if (s.submittingExtract) return;
   const batch = scopeBatch(s);
   if (!batch.length) {
     showToast("先勾选要解压的包");
@@ -602,36 +685,47 @@ async function startExtract(): Promise<void> {
     showToast("还在读取 " + notReady.name + "，稍后再试");
     return;
   }
+  store.set({ submittingExtract: true });
+  let result;
   try {
-    const { jobs, rejected } = await createExtractJobs(batch, s.extract);
-    if (rejected.length) {
-      const reasons = rejected.slice(0, 3).map((item) => item.message || item.path || item.code || "未知原因");
-      const more = rejected.length > reasons.length ? " 等" : "";
-      showToast("已加入 " + jobs.length + " 个；拒绝 " + rejected.length + " 个：" + reasons.join("；") + more);
-    } else {
-      showToast("已加入队列：" + jobs.length + " 个解压任务");
-    }
-    if (!jobs.length) return;
-    store.set({
-      jobs: [...jobs, ...store.get().jobs],
-      queueFilter: "running",
-      previewOpen: false,
-      previewEntryId: null
-    });
-    navigate("queue");
+    result = await createExtractJobs(batch, s.extract);
   } catch (error) {
+    store.set({ submittingExtract: false });
     showToast("提交失败：" + errorText(error));
+    return;
   }
+  store.set({ submittingExtract: false });
+  const { jobs, rejected } = result;
+  if (s.extract.password && s.extract.savePassword) {
+    const title = batch.length === 1 ? batch[0].name : batch[0].name + " 等 " + batch.length + " 个";
+    void rememberPassword(title, s.extract.password, true);
+  }
+  if (rejected.length) {
+    const reasons = rejected.slice(0, 3).map((item) => item.message || item.path || item.code || "未知原因");
+    const more = rejected.length > reasons.length ? " 等" : "";
+    showToast("已加入 " + jobs.length + " 个；拒绝 " + rejected.length + " 个：" + reasons.join("；") + more);
+  } else {
+    showToast("已加入队列：" + jobs.length + " 个解压任务");
+  }
+  if (!jobs.length) return;
+  store.set({
+    jobs: [...jobs, ...store.get().jobs],
+    queueFilter: "all",
+    previewOpen: false,
+    previewEntryId: null
+  });
+  navigate("queue");
 }
 
 function sourceBaseName(path: string): string {
   const base = fileBase(path);
-  const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(0, dot) : base;
+  const match = /^(.*)\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|tlz4|br|tbr)$/i.exec(base);
+  return match && match[1] ? match[1] : base;
 }
 
 async function startCompress(): Promise<void> {
   const s = store.get();
+  if (s.submittingCompress) return;
   const c = s.compress;
   if (!c.sources.length) {
     showToast("先添加来源");
@@ -664,20 +758,31 @@ async function startCompress(): Promise<void> {
     })
     : [c];
   const created: Job[] = [];
+  store.set({ submittingCompress: true });
+  let failure = "";
   try {
     for (const task of tasks) {
       created.push(await createCompressJob({ ...task, password: c.password }));
     }
-    store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "running" });
-    navigate("queue");
-    showToast("已加入压缩队列：" + created.length + " 个任务");
   } catch (error) {
-    if (created.length) {
-      store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "running" });
-      navigate("queue");
-    }
-    showToast("提交失败：" + errorText(error));
+    failure = errorText(error);
   }
+  store.set({ submittingCompress: false });
+  if (created.length) {
+    store.set({ jobs: [...created, ...store.get().jobs], queueFilter: "all" });
+    navigate("queue");
+    if (c.password && c.savePassword) {
+      const title = c.name.trim() || sourceBaseName(c.sources[0]);
+      void rememberPassword(title, c.password, true);
+    }
+  }
+  if (failure) {
+    showToast(created.length
+      ? "部分任务已加入（" + created.length + " 个），其余提交失败：" + failure
+      : "提交失败：" + failure);
+    return;
+  }
+  showToast("已加入压缩队列：" + created.length + " 个任务");
 }
 
 async function toggleMock(): Promise<void> {
@@ -729,6 +834,7 @@ function updateJob(updated: Job | null): void {
 }
 
 let jobsSeq = 0;
+let jobsFailures = 0;
 
 async function refreshJobs(): Promise<void> {
   if (document.hidden) return;
@@ -736,6 +842,7 @@ async function refreshJobs(): Promise<void> {
   try {
     const page = await listJobs();
     if (seq !== jobsSeq) return;
+    jobsFailures = 0;
     const s = store.get();
     const pageIds = new Set(page.jobs.map((job) => job.id));
     const tail = s.jobs.filter((job) => !pageIds.has(job.id));
@@ -745,9 +852,12 @@ async function refreshJobs(): Promise<void> {
     if (!tail.length && s.jobsCursor !== page.nextCursor) {
       patch.jobsCursor = page.nextCursor;
     }
+    if (s.apiOffline) patch.apiOffline = false;
     if (Object.keys(patch).length) store.set(patch);
   } catch {
-    // 轮询失败保持现有列表，由下一次轮询重试。
+    // 轮询失败保持现有列表；连续三次失败才提示连接中断，避免闪断刷屏。
+    jobsFailures += 1;
+    if (jobsFailures >= 3 && !store.get().apiOffline) store.set({ apiOffline: true });
   }
 }
 
@@ -940,8 +1050,7 @@ function handleClick(event: Event): void {
       const archive = s.inbox.find((item) => item.id === id);
       if (!archive) break;
       previewSeq += 1;
-      store.set({ currentId: archive.id, previewEntryId: null, previewOpen: false, previewLoading: false, fileSelection: allFileIds(archive) });
-      if (!archive.loaded && !archive.loading) void refreshArchive(archive.id);
+      store.set({ currentId: archive.id, previewEntryId: null, previewOpen: false, previewLoading: false });
       break;
     }
     case "toggle-select":
@@ -987,7 +1096,7 @@ function handleClick(event: Event): void {
       break;
     case "clear-inbox":
       if (window.confirm("清空入箱？不会删除磁盘文件。")) {
-        store.set({ inbox: [], selectedIds: [], currentId: "", previewEntryId: null, fileSelection: [] });
+        store.set({ inbox: [], selectedIds: [], currentId: "", previewEntryId: null });
       }
       break;
     case "remove-current": {
@@ -1001,8 +1110,7 @@ function handleClick(event: Event): void {
         inbox,
         selectedIds,
         currentId: next?.id || "",
-        previewEntryId: null,
-        fileSelection: allFileIds(next)
+        previewEntryId: null
       });
       break;
     }
@@ -1010,6 +1118,7 @@ function handleClick(event: Event): void {
       const s = store.get();
       const current = currentArchive(s);
       if (!current) break;
+      store.set({ filesOpen: true });
       void refreshArchive(current.id);
       showToast("正在重新读取 " + current.name);
       break;
@@ -1017,6 +1126,48 @@ function handleClick(event: Event): void {
     case "preview-toggle":
       store.set({ previewOpen: !store.get().previewOpen });
       break;
+    case "toggle-files": {
+      const s = store.get();
+      const current = currentArchive(s);
+      const open = !s.filesOpen;
+      store.set({ filesOpen: open, previewOpen: open ? s.previewOpen : false });
+      if (open && current && !current.loaded && !current.loading) void refreshArchive(current.id);
+      break;
+    }
+    case "use-password": {
+      const s = store.get();
+      const current = currentArchive(s);
+      if (!current) break;
+      if (!s.extract.password) {
+        showToast("先在「统一密码」里输入密码");
+        break;
+      }
+      patchArchive(current.id, { password: s.extract.password, error: undefined });
+      store.set({ filesOpen: true });
+      if (s.extract.savePassword) void rememberPassword(current.name, s.extract.password, true);
+      void refreshArchive(current.id);
+      break;
+    }
+    case "open-vault": {
+      navigate("settings");
+      window.setTimeout(() => {
+        document.getElementById("vault-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 0);
+      break;
+    }
+    case "vault-copy": {
+      const entry = store.get().vault.find((item) => item.id === id);
+      if (!entry) break;
+      if (!navigator.clipboard) {
+        showToast("当前环境不支持复制，请显示密码后手动复制");
+        break;
+      }
+      void navigator.clipboard.writeText(entry.password).then(
+        () => showToast("密码已复制"),
+        () => showToast("复制失败，请显示密码后手动复制")
+      );
+      break;
+    }
     case "preview-entry": {
       const s = store.get();
       const current = currentArchive(s);
@@ -1036,25 +1187,10 @@ function handleClick(event: Event): void {
     case "archive-retry": {
       const s = store.get();
       const archive = s.inbox.find((item) => item.id === id);
-      if (archive) void refreshArchive(archive.id);
-      break;
-    }
-    case "files-all": {
-      const s = store.get();
-      const current = currentArchive(s);
-      if (!current) break;
-      store.set({ fileSelection: allFileIds(current) });
-      showToast("已全选包内文件");
-      break;
-    }
-    case "files-invert": {
-      const s = store.get();
-      const current = currentArchive(s);
-      if (!current) break;
-      const all = allFileIds(current);
-      const selected = new Set(s.fileSelection);
-      store.set({ fileSelection: all.filter((fileId) => !selected.has(fileId)) });
-      showToast("已反选包内文件");
+      if (archive) {
+        store.set({ filesOpen: true });
+        void refreshArchive(archive.id);
+      }
       break;
     }
     case "scope": {
@@ -1179,6 +1315,7 @@ function handleClick(event: Event): void {
       }).catch((error) => showToast("诊断失败：" + errorText(error)));
       break;
     case "clear-finished": {
+      if (!window.confirm("清空已完成、失败与已取消的任务记录？不会删除磁盘文件。")) break;
       void clearFinished().then((removed) => {
         const s = store.get();
         store.set({
@@ -1317,6 +1454,9 @@ function handleChange(event: Event): void {
     case "password":
       store.set({ extract: { ...s.extract, password: input.value } });
       break;
+    case "save-password":
+      store.set({ extract: { ...s.extract, savePassword: input.checked } });
+      break;
     case "dest":
       store.set({ extract: { ...s.extract, dest: input.value } });
       break;
@@ -1365,6 +1505,9 @@ function handleChange(event: Event): void {
     case "compress-password2":
       store.set({ compress: { ...s.compress, password2: input.value } });
       break;
+    case "compress-save-password":
+      store.set({ compress: { ...s.compress, savePassword: input.checked } });
+      break;
     case "compress-split":
       store.set({ compress: { ...s.compress, split: input.value } });
       break;
@@ -1411,10 +1554,7 @@ function handleSubmit(event: Event): void {
       passwordPrompt: { open: false, archiveId: "", message: "", password: "", save: false }
     });
     if (save) {
-      void addVaultEntry(archive.name, password).then((entry) => {
-        const s = store.get();
-        store.set({ vault: [...s.vault, entry] });
-      }).catch((error) => showToast("保存密码失败：" + errorText(error)));
+      void rememberPassword(archive.name, password);
     }
     void refreshArchive(archiveId);
     return;
@@ -1454,13 +1594,31 @@ function handleSubmit(event: Event): void {
     const id = form.dataset.id || "";
     const field = form.elements.namedItem("password");
     const password = field instanceof HTMLInputElement ? field.value : "";
+    const saveField = form.elements.namedItem("save");
+    const save = saveField instanceof HTMLInputElement ? saveField.checked : false;
     if (!id || !password) {
       showToast("请输入密码");
       return;
     }
-    void submitJobPassword(id, password).then((job) => {
-      updateJob(job);
-      showToast("密码已提交，任务重新排队");
+    const job = store.get().jobs.find((item) => item.id === id);
+    void submitJobPassword(id, password, { save, name: job?.name || "" }).then((result) => {
+      if (!result.job) {
+        showToast("任务正在试库或状态已变化，密码暂未生效，请稍后重试");
+        return;
+      }
+      updateJob(result.job);
+      const saved = result.saved;
+      if (saved) {
+        const s = store.get();
+        if (!s.vault.some((entry) => entry.id === saved.id)) {
+          store.set({ vault: [...s.vault, saved] });
+        }
+      }
+      if (result.saveError) {
+        showToast("密码已提交，但存入密码库失败：" + result.saveError);
+      } else {
+        showToast(saved ? "密码已提交并存入密码库" : "密码已提交，任务重新排队");
+      }
     }).catch((error) => showToast("提交密码失败：" + errorText(error)));
     return;
   }
@@ -1490,7 +1648,8 @@ async function boot(): Promise<void> {
   try {
     data = await bootstrapApi();
   } catch (error) {
-    if (!mock) {
+    // 生产环境不静默回退 Mock：否则用户会把演示任务当成真实数据。
+    if (!mock && import.meta.env.DEV) {
       setMockMode(true);
       mock = true;
       data = await bootstrapApi();
@@ -1508,6 +1667,15 @@ async function boot(): Promise<void> {
   appEl.addEventListener("dragover", handleDragOver);
   appEl.addEventListener("drop", handleDrop);
   appEl.addEventListener("dragend", () => { dragArchiveId = ""; dragJobId = ""; });
+  // 中文/日文输入法组合期间不要重建 DOM，否则候选词会被打断。
+  appEl.addEventListener("compositionstart", () => { composing = true; });
+  appEl.addEventListener("compositionend", () => {
+    composing = false;
+    if (renderDeferred) {
+      renderDeferred = false;
+      render();
+    }
+  });
   window.setInterval(() => { void refreshJobs(); }, 1500);
   void refreshJobs();
   void refreshUpdateStatus();

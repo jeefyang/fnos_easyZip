@@ -1,5 +1,4 @@
 import type { AppState, ArchiveItem, Bootstrap, Route, Theme } from "./types";
-import { allFileIds } from "./archive";
 
 export interface Store {
   get(): AppState;
@@ -48,17 +47,21 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     previewOpen: false,
     previewEntryId: null,
     previewLoading: false,
-    fileSelection: allFileIds(current),
+    filesOpen: false,
     queueFilter: "all",
     jobsCursor: null,
     detailJobId: null,
     revealedVaultIds: [],
     toast: null,
+    apiOffline: false,
+    submittingExtract: false,
+    submittingCompress: false,
     extract: {
       destMode: "here",
       dest: boot.prefs.defaultDir,
       password: "",
-      tryVault: boot.prefs.tryVault ?? true
+      tryVault: boot.prefs.tryVault ?? true,
+      savePassword: true
     },
     compress: {
       sources: mock ? ["/vol1/照片/2026 旅行", "/vol1/文档/行程.txt"] : [],
@@ -67,6 +70,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
       level: 5,
       password: "",
       password2: "",
+      savePassword: true,
       split: "0",
       testAfter: false,
       dest: boot.prefs.defaultDir,

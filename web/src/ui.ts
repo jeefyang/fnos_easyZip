@@ -99,7 +99,7 @@ type IconName =
   | "archive" | "compress" | "queue" | "settings" | "plus" | "folder"
   | "trash" | "eye" | "eyeOff" | "chevronDown" | "check" | "x" | "play"
   | "retry" | "info" | "shield" | "clock" | "download" | "upload"
-  | "refresh" | "search" | "alert" | "file" | "fileText" | "image" | "lock";
+  | "refresh" | "search" | "alert" | "file" | "fileText" | "image" | "lock" | "copy";
 
 const paths: Record<IconName, string> = {
   archive: '<path d="M4 8.2 12 4l8 4.2v8.1L12 20l-8-3.7Z"/><path d="M4 8.2 12 12l8-3.8M12 12v8"/><path d="M9.4 6.2 14 3.8"/>',
@@ -127,7 +127,8 @@ const paths: Record<IconName, string> = {
   file: '<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/>',
   fileText: '<path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
-  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>'
 };
 
 export function icon(name: IconName, cls = ""): string {

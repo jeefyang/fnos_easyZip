@@ -103,7 +103,7 @@ export function renderPasswordPrompt(s: AppState): string {
     '<div class="modal-h"><b>压缩包需要密码</b></div>' +
     '<p class="muted">' + esc(prompt.message || "输入密码后重新读取包内文件。") + "</p>" +
     '<input type="password" name="password" placeholder="密码" autocomplete="off" autofocus>' +
-    '<label class="checkline"><input type="checkbox" name="save"> 存入密码库</label>' +
+    '<label class="checkline"><input type="checkbox" name="save" checked> 存入密码库（推荐）</label>' +
     '<div class="modal-foot">' +
     '<button class="btn" type="button" data-action="password-cancel">取消</button>' +
     '<button class="btn primary" type="submit">解锁</button>' +

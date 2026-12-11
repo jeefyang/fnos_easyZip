@@ -29,10 +29,13 @@ function progressBlock(job: Job): string {
     return "";
   }
   const p = job.progress;
+  const hasBytes = p.bytesTotal > 0;
+  const first = p.percent + "%" + (hasBytes ? " · " + fmtBytes(p.bytesDone) + " / " + fmtBytes(p.bytesTotal) : "");
+  const second = p.speedBps > 0 ? fmtSpeed(p.speedBps) + " · 剩余 " + fmtEta(p.etaSec) : "";
   return '<div class="job-progress">' +
     '<div class="bar"><span style="width:' + Math.max(0, Math.min(100, p.percent)) + '%"></span></div>' +
-    '<div class="progress-meta"><span>' + p.percent + "% · " + fmtBytes(p.bytesDone) + " / " + fmtBytes(p.bytesTotal) + "</span>" +
-    "<span>" + fmtSpeed(p.speedBps) + " · 剩余 " + fmtEta(p.etaSec) + "</span></div>" +
+    '<div class="progress-meta"><span>' + first + "</span>" +
+    (second ? "<span>" + second + "</span>" : "") + "</div>" +
     (job.currentFile ? '<div class="current-file">' + icon("fileText") + esc(job.currentFile) + "</div>" : "") +
     "</div>";
 }
@@ -42,6 +45,7 @@ function passwordBlock(job: Job): string {
   return '<form class="job-password" data-form="job-password" data-id="' + esc(job.id) + '">' +
     '<input type="password" name="password" placeholder="输入密码，回车继续" autocomplete="off">' +
     '<button class="btn small primary" type="submit">继续</button>' +
+    '<label class="checkline"><input type="checkbox" name="save" checked> 存入密码库</label>' +
     '<span class="muted">已尝试 ' + job.passwordTried + " 条</span>" +
     (job.passwordConflict ? '<span class="field-hint">密码或数据错误</span>' : "") + "</form>";
 }

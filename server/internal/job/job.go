@@ -79,7 +79,7 @@ type Volumes struct {
 	IsVolume bool  `json:"isVolume"`
 	First    int   `json:"first,omitempty"`
 	Total    int   `json:"total"`
-	Missing  []int `json:"missing,omitempty"`
+	Missing  []int `json:"missing"`
 }
 
 // Job 是对外契约里的任务对象（SPEC §9.2.1）。
@@ -233,7 +233,7 @@ func volumesOf(g extract.Group) *Volumes {
 	if !g.IsVolume {
 		return nil
 	}
-	v := &Volumes{IsVolume: true, First: 1, Total: g.Total}
+	v := &Volumes{IsVolume: true, First: 1, Total: g.Total, Missing: []int{}}
 	if n, err := strconv.Atoi(volumeNumber(g.First)); err == nil {
 		v.First = n
 	}
@@ -252,9 +252,11 @@ func cloneJob(j *Job) *Job {
 		return nil
 	}
 	cp := *j
-	cp.Source = append([]string(nil), j.Source...)
-	cp.Warnings = append([]Warning(nil), j.Warnings...)
-	cp.Deleted = append([]string(nil), j.Deleted...)
+	// 空切片必须保持非 nil：SPEC §9.2 要求 warnings / missing 是数组，
+	// 序列化成 null 会让前端读 .length 时报错。
+	cp.Source = append([]string{}, j.Source...)
+	cp.Warnings = append([]Warning{}, j.Warnings...)
+	cp.Deleted = append([]string{}, j.Deleted...)
 	if j.Phase != nil {
 		v := *j.Phase
 		cp.Phase = &v
@@ -277,7 +279,7 @@ func cloneJob(j *Job) *Job {
 	}
 	if j.Volumes != nil {
 		v := *j.Volumes
-		v.Missing = append([]int(nil), j.Volumes.Missing...)
+		v.Missing = append([]int{}, j.Volumes.Missing...)
 		cp.Volumes = &v
 	}
 	if j.StartedAt != nil {

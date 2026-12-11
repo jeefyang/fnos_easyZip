@@ -47,11 +47,13 @@ function vaultCard(s: AppState): string {
         '<code class="vault-secret">' + (revealed ? esc(entry.password) : "••••••••") + "</code>" +
         '<button class="icon-btn" data-action="vault-reveal" data-id="' + esc(entry.id) + '" title="' +
         (revealed ? "隐藏" : "显示") + '">' + icon(revealed ? "eyeOff" : "eye") + "</button>" +
+        '<button class="icon-btn" data-action="vault-copy" data-id="' + esc(entry.id) + '" title="复制密码">' +
+        icon("copy") + "</button>" +
         '<button class="icon-btn danger" data-action="vault-delete" data-id="' + esc(entry.id) + '" title="删除">' +
         icon("trash") + "</button></div>";
     }).join("")
     : '<div class="empty-hint">' + icon("lock") + "<span>密码库还是空的，添加常用密码。</span></div>";
-  return '<section class="card settings-card">' +
+  return '<section class="card settings-card" id="vault-card">' +
     '<div class="card-h"><div><b>密码库</b> <span class="muted">' + s.vault.length + " 条</span></div>" +
     '<span class="badge soft">本地加密</span></div>' +
     '<div class="vault-list">' + rows + "</div>" +
@@ -103,9 +105,11 @@ function dataCard(s: AppState): string {
       '<button class="btn small ghost" data-action="clear-finished-all">' + icon("trash") + "清空全部</button></div>" : "") +
     '<div class="settings-row"><div class="settings-copy"><b>诊断信息</b><small>版本、运行环境、状态快照与不脱敏日志</small></div>' +
     '<button class="btn small ghost" data-action="download-diagnostics">' + icon("fileText") + "下载</button></div>" +
-    '<div class="settings-row"><div class="settings-copy"><b>开发 Mock</b><small>' +
-    (s.mock ? "当前显示演示数据" : "当前连接真实 API") + "</small></div>" +
-    '<button class="btn small" data-action="toggle-mock">' + (s.mock ? "切换到真实 API" : "切换到 Mock") + "</button></div>" +
+    (import.meta.env.DEV || s.mock
+      ? '<div class="settings-row"><div class="settings-copy"><b>开发 Mock</b><small>' +
+        (s.mock ? "当前显示演示数据" : "当前连接真实 API") + "</small></div>" +
+        '<button class="btn small" data-action="toggle-mock">' + (s.mock ? "切换到真实 API" : "切换到 Mock") + "</button></div>"
+      : "") +
     "</section>";
 }
 
