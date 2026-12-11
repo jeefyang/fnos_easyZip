@@ -89,6 +89,12 @@ cd server
 - 分诊标签固定五类：`needs-triage`、`needs-info`、`ready-for-agent`、`ready-for-human`、`wontfix`，见 `docs/agents/triage-labels.md`。
 - 提交信息沿用 `type(scope): 中文摘要 (#票号)`，例如 `feat(server): HTTP 骨架与身份授权判定链 (#22)`。
 
+## 版本与变更记录
+
+- 每次打包前在 `CHANGELOG.md` 顶部追加一条，最新在前；标题固定 `## <版本> - YYYY-MM-DD`，正文用 `-` 列点写用户可见变化。
+- 版本号按内容调整：大改动（新功能面、架构调整、不兼容变更）升主版本；小改动（修复、优化、文案）升次版本；内容不变的重打包只升修订号。
+- 版本号同时改 `server/manifest` 与 `web/package.json`。`server/scripts/build-fpk.ps1` 会校验 `CHANGELOG.md` 最新条目与 `manifest` 版本一致，并把变更记录渲染进 fpk 的 `desc`；不一致直接打包失败。
+
 ## 约定与坑
 
 - `server/cmd/main` 会被平台以 sh(dash) 或 bash 调用，**必须保持 POSIX sh 语法**：不用数组、`[[ ]]`、`$'...'`。历史上用 bash 数组导致脚本解析失败、应用无法启动。

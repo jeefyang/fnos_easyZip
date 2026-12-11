@@ -122,6 +122,8 @@ FnSmartZIP 是 GPL-3.0，只作行为参照、不复制代码（fnsmart）。唯
 
 已定（#17 收尾）：卸载与 fpk 覆盖升级都会清空 `$TRIM_PKGVAR/versions/`、`current`、`previous`、`pending-update`、`rollback.json` 与热更前端 `www/`，保留 `users/` 与日志（§15 C10/C12）。
 
+版本与变更记录：版本号按内容调整——大改动升主版本，小改动升次版本；每次打包前在 `CHANGELOG.md` 顶部追加条目（最新在前），构建脚本将其渲染进 fpk `manifest` 的 `desc`，并校验最新条目与 `manifest` 版本一致。
+
 版本说明：unrar 的能力分析基于 7.30.2 源码（engine-matrix §1），实际随包二进制按 packaging 用 7.23 源码编（7.30 仍是 beta，没有对应源码包）；两者命令行面对本应用一致，逐项差异未核对。
 
 ### 4.3 进程与端口模型
