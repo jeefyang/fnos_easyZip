@@ -4,12 +4,13 @@ import type {
   ScanPackage, Theme
 } from "./types";
 import {
-  addVaultEntry, ApiError, applyEncodingFix, bootstrap as bootstrapApi, cancelJob, clearFinished,
+  addVaultEntry, ApiError, applyEncodingFix, authorizePaths, bootstrap as bootstrapApi, cancelJob, clearFinished,
   createCompressJob, createExtractJobs, deleteVaultEntry, exportVault, fetchDiagnostics,
   fetchEncodingPlan, fetchUpdateStatus, importVault, listDir, listJobs, loadEntries, loadPreview,
   loadVault, rememberEncoding, reorderJobs, retryDeleteSource, retryJob, rollbackUpdate, saveConcurrency, savePrefs,
   scanFolder, setMockMode, submitJobPassword, uploadUpdate
 } from "./api";
+import { pickArchiveFiles, pickFolder, pickSourceFiles } from "./fnos";
 import { allFileIds, findNode } from "./archive";
 import {
   createStore, currentArchive, makeInitialState, routeFromHash, type Store
@@ -23,6 +24,7 @@ let store: Store;
 let toastTimer: number | undefined;
 let pickerSeq = 0;
 let previewSeq = 0;
+let picking = false;
 let dragArchiveId = "";
 let dragJobId = "";
 
@@ -444,6 +446,97 @@ function closePicker(): void {
   store.set({ picker: { ...s.picker, open: false, loading: false, error: null, selected: [] } });
 }
 
+async function registerPickedPaths(paths: string[]): Promise<void> {
+  try {
+    await authorizePaths(paths);
+  } catch (error) {
+    showToast("登记文件授权失败：" + errorText(error));
+  }
+}
+
+async function scanFolderIntoInbox(path: string): Promise<number | null> {
+  try {
+    const result = await scanFolder(path);
+    const usable = result.packages.filter((pkg) => !pkg.missingFirst && !(pkg.missing && pkg.missing.length));
+    const skipped = result.packages.length - usable.length;
+    const archives = usable.map(archiveFromScan);
+    if (!archives.length) {
+      showToast(skipped ? "这个目录的压缩包都缺卷，未加入" : "这个目录第一层没有压缩包");
+      return 0;
+    }
+    const added = insertArchives(archives);
+    if (added) showToast("已扫描到 " + added + " 个包" + (skipped ? "，跳过 " + skipped + " 个缺卷包" : ""));
+    return added;
+  } catch (error) {
+    showToast("扫描失败：" + errorText(error));
+    return null;
+  }
+}
+
+async function pickAndAddArchives(): Promise<void> {
+  const paths = await pickArchiveFiles();
+  if (paths === null) {
+    openPicker("file", "archive");
+    return;
+  }
+  if (!paths.length) return;
+  await registerPickedPaths(paths);
+  const added = insertArchives(paths.map((path) => newArchive(path, 0)));
+  if (added) showToast("已加入入箱：" + added + " 个包");
+}
+
+async function pickAndScanFolder(): Promise<void> {
+  const paths = await pickFolder("选择要扫描的文件夹");
+  if (paths === null) {
+    openPicker("folder", "scan");
+    return;
+  }
+  if (!paths.length) return;
+  await registerPickedPaths(paths);
+  await scanFolderIntoInbox(paths[0]);
+}
+
+async function pickAndSetDest(target: "extract" | "compress"): Promise<void> {
+  const paths = await pickFolder(target === "compress" ? "选择压缩输出目录" : "选择解压目录");
+  if (paths === null) {
+    openPicker("folder", target === "compress" ? "dest-compress" : "dest-extract");
+    return;
+  }
+  if (!paths.length) return;
+  await registerPickedPaths(paths);
+  const dest = paths[0];
+  const s = store.get();
+  if (target === "extract") {
+    store.set({ extract: { ...s.extract, destMode: "custom", dest } });
+  } else {
+    store.set({ compress: { ...s.compress, dest } });
+  }
+  showToast((target === "extract" ? "解压到 " : "保存到 ") + dest);
+}
+
+async function pickAndAddCompressSources(kind: "files" | "folder"): Promise<void> {
+  const paths = kind === "files" ? await pickSourceFiles() : await pickFolder("选择要压缩的文件夹");
+  if (paths === null) {
+    openPicker(kind === "files" ? "file" : "folder", kind === "files" ? "compress-files" : "compress-folder");
+    return;
+  }
+  if (!paths.length) return;
+  await registerPickedPaths(paths);
+  const s = store.get();
+  const sources = [...new Set([...s.compress.sources, ...paths])];
+  store.set({ compress: { ...s.compress, sources } });
+  showToast("已添加 " + paths.length + " 项到来源");
+}
+
+function withPickerGuard(fn: () => Promise<void>): void {
+  if (picking) {
+    showToast("选择器正在打开，请稍候");
+    return;
+  }
+  picking = true;
+  void fn().finally(() => { picking = false; });
+}
+
 async function confirmPicker(): Promise<void> {
   const s = store.get();
   const picker = s.picker;
@@ -493,21 +586,8 @@ async function confirmPicker(): Promise<void> {
     if (added) showToast("已加入入箱：" + added + " 个包");
     return;
   }
-  try {
-    const result = await scanFolder(picker.path);
-    const usable = result.packages.filter((pkg) => !pkg.missingFirst && !(pkg.missing && pkg.missing.length));
-    const skipped = result.packages.length - usable.length;
-    const archives = usable.map(archiveFromScan);
-    if (!archives.length) {
-      showToast(skipped ? "这个目录的压缩包都缺卷，未加入" : "这个目录第一层没有压缩包");
-      return;
-    }
-    const added = insertArchives(archives);
-    closePicker();
-    if (added) showToast("已扫描到 " + added + " 个包" + (skipped ? "，跳过 " + skipped + " 个缺卷包" : ""));
-  } catch (error) {
-    showToast("扫描失败：" + errorText(error));
-  }
+  const added = await scanFolderIntoInbox(picker.path);
+  if (added !== null) closePicker();
 }
 
 async function startExtract(): Promise<void> {
@@ -868,13 +948,13 @@ function handleClick(event: Event): void {
     case "select-all":
       break;
     case "add-files":
-      openPicker("file", "archive");
+      withPickerGuard(pickAndAddArchives);
       break;
     case "add-folder":
-      openPicker("folder", "scan");
+      withPickerGuard(pickAndScanFolder);
       break;
     case "pick-dest":
-      openPicker("folder", target.dataset.target === "compress" ? "dest-compress" : "dest-extract");
+      withPickerGuard(() => pickAndSetDest(target.dataset.target === "compress" ? "compress" : "extract"));
       break;
     case "picker-close":
       closePicker();
@@ -1003,10 +1083,10 @@ function handleClick(event: Event): void {
       break;
     }
     case "compress-add-files":
-      openPicker("file", "compress-files");
+      withPickerGuard(() => pickAndAddCompressSources("files"));
       break;
     case "compress-add-folder":
-      openPicker("folder", "compress-folder");
+      withPickerGuard(() => pickAndAddCompressSources("folder"));
       break;
     case "level": {
       const s = store.get();

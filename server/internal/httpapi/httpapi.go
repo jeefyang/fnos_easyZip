@@ -102,6 +102,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("PUT /api/prefs", s.handlePrefsPut)
 	mux.HandleFunc("GET /api/fs/list", s.handleFSList)
 	mux.HandleFunc("GET /api/fs/scan", s.handleFSScan)
+	mux.HandleFunc("POST /api/fs/authorize", s.handleFSAuthorize)
 	mux.HandleFunc("GET /api/archives/entries", s.handleArchiveEntries)
 	mux.HandleFunc("GET /api/archives/preview", s.handleArchivePreview)
 	mux.HandleFunc("PATCH /api/archives/encoding", s.handleArchiveEncoding)
@@ -195,6 +196,22 @@ func (s *Server) handleContext(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		warning = "平台授权接口未配置，未返回授权目录"
+	}
+	// 官方选择器登记过的目录也回给前端，供自定义浏览器在平台接口不可用时起步。
+	if s.Guard != nil {
+		seen := make(map[string]bool, len(folders))
+		for _, folder := range folders {
+			seen[folder] = true
+		}
+		for _, root := range s.Guard.Roots() {
+			if seen[root] {
+				continue
+			}
+			if st, err := os.Stat(root); err == nil && st.IsDir() {
+				seen[root] = true
+				folders = append(folders, root)
+			}
+		}
 	}
 
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: contextData{

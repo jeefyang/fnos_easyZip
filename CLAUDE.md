@@ -64,7 +64,7 @@ cd server
 
 身份头（`X-Trim-Userid/Username/Isadmin`）**只在 unix socket 监听器上可信**；TCP 一律忽略头，只接受 `--dev-user` 合成身份。uid 永不来自 body/query。所有响应使用统一信封 `{ok, data, error:{code,message,hint,detail}}`。未注册的 `/api` 路径返回 404 信封，新增端点在自己的 PR 里注册到 `Routes()`。
 
-**文件访问判定链。** 每次文件操作先过 `paths.Guard`（绝对路径、realpath、授权根边界、条目名净化），再由 `authz.Authorizer` 调平台 `checkUserACL`，按操作查 readable / writable / deletable。任何一步失败即拒绝，绝不 fail-open。`httpapi.Server.authorize` 是业务路由复用的入口。
+**文件访问判定链。** 每次文件操作先过 `paths.Guard`（绝对路径、realpath、授权根边界、条目名净化），再由 `authz.Authorizer` 调平台 `checkUserACL`，按操作查 readable / writable / deletable。平台明确拒绝即拒绝；平台接口不可用时退回文件系统能力检查。任何一步失败即拒绝，不做无检查的放行。`httpapi.Server.authorize` 是业务路由复用的入口。前端添加文件/目录优先调 `@trimjs/web-app` 的官方选择器，选中后 `POST /api/fs/authorize` 登记；仅独立浏览器或 SDK 不可用时回落应用内目录浏览。
 
 **引擎层。** `internal/engine` 用 `Manager` 按「格式 + 是否加密 + 是否分卷」确定性路由到 7zz / unrar / bsdtar / 纯 Go native，固定回退顺序见 ADR-0002。硬约束：
 

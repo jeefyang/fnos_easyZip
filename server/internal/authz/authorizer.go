@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,8 +39,9 @@ type Checker interface {
 
 // Authorizer 持有授权根与 ACL 查询器。
 type Authorizer struct {
-	guard   *paths.Guard
-	checker Checker
+	guard    *paths.Guard
+	checker  Checker
+	warnOnce sync.Once
 }
 
 // New 创建 Authorizer。guard 或 checker 为 nil 时所有 Check 都拒绝。
@@ -73,11 +75,19 @@ func (a *Authorizer) Check(ctx context.Context, uid int, op Operation, rawPaths 
 		return nil, nil
 	}
 	if a.checker == nil {
+		if allowAllByFS(realPaths, op) {
+			return realPaths, nil
+		}
 		return nil, apperr.New(apperr.CodeACLDenied, "无法确认文件权限", "请从飞牛桌面重新打开本应用")
 	}
 
 	acls, err := a.checker.CheckUserACL(ctx, uid, realPaths)
 	if err != nil {
+		// 平台接口不可用时不直接封死文件访问：退回文件系统权限检查（与 100zip 一致）。
+		a.warnFallback(err)
+		if allowAllByFS(realPaths, op) {
+			return realPaths, nil
+		}
 		ae := apperr.New(apperr.CodeACLDenied, "无法确认文件权限", "请稍后重试或查看诊断信息")
 		ae.Detail = err.Error()
 		return nil, ae
@@ -90,6 +100,9 @@ func (a *Authorizer) Check(ctx context.Context, uid int, op Operation, rawPaths 
 	for _, p := range realPaths {
 		acl, ok := byPath[filepath.Clean(p)]
 		if !ok {
+			if osAllowed(p, op) {
+				continue
+			}
 			return nil, apperr.New(apperr.CodeACLDenied, "无法确认该路径的权限", "请确认文件仍然存在")
 		}
 		if !allowed(acl, op) {
@@ -163,19 +176,14 @@ func (a *Authorizer) checkSpecs(ctx context.Context, uid int, specs []pathSpec) 
 		return results, nil
 	}
 	if a.checker == nil {
-		err := apperr.New(apperr.CodeACLDenied, "无法确认文件权限", "请从飞牛桌面重新打开本应用")
-		for _, real := range realPaths {
-			for _, i := range indices[real] {
-				results[i].Err = err
-			}
-		}
+		a.applyFSFallback(results, specs, indices, realPaths)
 		return results, nil
 	}
 	acls, err := a.checker.CheckUserACL(ctx, uid, realPaths)
 	if err != nil {
-		ae := apperr.New(apperr.CodeACLDenied, "无法确认文件权限", "请稍后重试或查看诊断信息")
-		ae.Detail = err.Error()
-		return nil, ae
+		a.warnFallback(err)
+		a.applyFSFallback(results, specs, indices, realPaths)
+		return results, nil
 	}
 	byPath := make(map[string]platform.ACL, len(acls))
 	for _, acl := range acls {
@@ -186,7 +194,9 @@ func (a *Authorizer) checkSpecs(ctx context.Context, uid int, specs []pathSpec) 
 		for _, i := range indices[real] {
 			var pathErr error
 			if !ok {
-				pathErr = apperr.New(apperr.CodeACLDenied, "无法确认该路径的权限", "请确认文件仍然存在")
+				if !osAllowed(real, specs[i].op) {
+					pathErr = apperr.New(apperr.CodeACLDenied, "无法确认该路径的权限", "请确认文件仍然存在")
+				}
 			} else if !allowed(acl, specs[i].op) {
 				pathErr = apperr.New(apperr.CodeACLDenied, "没有权限执行此操作", opHint(specs[i].op))
 			}
@@ -196,6 +206,52 @@ func (a *Authorizer) checkSpecs(ctx context.Context, uid int, specs []pathSpec) 
 		}
 	}
 	return results, nil
+}
+
+func (a *Authorizer) warnFallback(err error) {
+	if a == nil {
+		return
+	}
+	a.warnOnce.Do(func() {
+		slog.Warn("platform ACL unavailable; falling back to filesystem permissions", "err", err)
+	})
+}
+
+func (a *Authorizer) applyFSFallback(results []PathResult, specs []pathSpec, indices map[string][]int, realPaths []string) {
+	for _, real := range realPaths {
+		for _, i := range indices[real] {
+			if !osAllowed(real, specs[i].op) {
+				results[i].Err = apperr.New(apperr.CodeACLDenied, "没有权限执行此操作", opHint(specs[i].op))
+			}
+		}
+	}
+}
+
+func allowAllByFS(paths []string, op Operation) bool {
+	for _, p := range paths {
+		if !osAllowed(p, op) {
+			return false
+		}
+	}
+	return true
+}
+
+func osAllowed(p string, op Operation) bool {
+	switch op {
+	case OpRead:
+		f, err := os.Open(p)
+		if err != nil {
+			return false
+		}
+		_ = f.Close()
+		return true
+	case OpWrite:
+		return canWrite(p)
+	case OpDelete:
+		return canWrite(filepath.Dir(p))
+	default:
+		return false
+	}
 }
 
 // resolve 做 §11.2 第 3 步：绝对、无 NUL、无 ..、realpath 在授权根内。

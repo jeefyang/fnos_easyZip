@@ -227,6 +227,15 @@ export async function clearFinished(scope: "mine" | "all" = "mine"): Promise<num
   return data.removed ?? 0;
 }
 
+export async function authorizePaths(paths: string[]): Promise<string[]> {
+  if (!paths.length || mockMode) return paths;
+  const data = await request<{ registered?: string[] }>("/api/fs/authorize", {
+    method: "POST",
+    body: JSON.stringify({ paths })
+  });
+  return data.registered ?? [];
+}
+
 export async function savePrefs(patch: Partial<Prefs>): Promise<Prefs | null> {
   if (mockMode) return mockUpdatePrefs(patch);
   return request<Prefs>("/api/prefs", { method: "PUT", body: JSON.stringify(patch) });

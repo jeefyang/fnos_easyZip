@@ -573,6 +573,7 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 | GET | /api/archives/preview | path、entryId、password?、maxBytes | 单条目内容预览，超限截断并标记 | （#3①③） |
 | GET | /api/fs/list | path | 目录浏览，供应用内选目录 | （#19②） |
 | GET | /api/fs/scan | path | 只扫第一层压缩包并归组，返回包与卷组快照 | （#8）（#2②） |
+| POST | /api/fs/authorize | {paths[]} | 登记官方文件选择器返回的路径；平台 ACL 明确拒绝的进 rejected，返回 registered 与 accessibleFolders | （#61） |
 | GET / PUT | /api/prefs | － / {smartExtract, deleteAfter, tryVault, theme, defaultDir, encoding} | 记住的开关与外观；并发不在这里 | （#6⑥）（#14⑨）（#19④） |
 | PUT | /api/admin/concurrency | {n:1..4} | 改全局并发；仅管理员 | （#10 Q3） |
 | GET | /api/context | － | 当前 uid、isAdmin、授权目录、版本，供设置页与权限显隐 | （#5）（#17） |
@@ -701,7 +702,7 @@ SIGKILL、断电、OOM、热更换进程都走同一张表，区别只在有没�
 - 分页：任务列表按「结束时间倒序 + job id」破平，游标是上一页最后一条的 (endedAt, id)；条目列表按条目序号分页。
 - 压缩提交体在 POST /api/jobs 内按 kind 分支，不另开端点。
 - 并发只在 PUT /api/admin/concurrency 改，普通用户能读、不能写。
-- 诊断包、扫描、目录浏览同样走 §11.2 判定链：一次调用一次 checkUserACL，覆盖全部涉及路径。
+- 诊断包、扫描、目录浏览同样走 §11.2 判定链：一次调用一次 checkUserACL，覆盖全部涉及路径。前端添加文件/目录优先调 `@trimjs/web-app` 的官方选择器，仅独立浏览器或 SDK 不可用时回落应用内目录浏览（#61）。
 - WebSocket 当前不用；将来若用于推送，必须在 Upgrade 时取 UID（auth §2.4）。
 
 ## 10. 存储布局
@@ -753,8 +754,8 @@ archive-pass.json 与 archive-meta.json 已合并为一个文件（§15 C3）：
 2. 身份头是否合法、单值、同源（否则 401 / 400）。
 3. 路径是否绝对、无 NUL、无 ..，realpath 是否落在授权根内。
 4. 调 checkUserACL，按操作取字段：读、列、预览、下载查 readable；新建、覆盖、改名、解压目标查 writable；删除查 deletable；移动 = 源 deletable + 目标 writable（auth §5.1）（#5）。
-5. 任何一步失败一律 deny，不 fail-open；不把「调用不抛错」当授权成功（auth §5.4）（auth §10）。
-6. 批量操作每次调用 ACL 一次、覆盖全部路径（auth §5.4）。
+5. 平台 ACL 明确拒绝一律 deny；平台接口不可用（未配置、调用失败或缺条目）时退回文件系统能力检查（读打开、写权限、父目录写权限），不得直接放行。不把「调用不抛错」当授权成功（auth §5.4）（auth §10）（#61）。
+6. 批量操作每次调用 ACL 一次、覆盖全部路径（auth §5.4）。官方文件选择器返回的路径由 `POST /api/fs/authorize` 登记为授权根；平台明确拒绝的路径不登记（#61）。
 
 删除查的是被删文件自身的 deletable，不是父目录的 writable；目录不存在时三字段全 false（auth §8）。
 
