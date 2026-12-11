@@ -1,6 +1,6 @@
 import type {
   ArchiveItem, Bootstrap, CompressState, EncodingPlan, EntriesPage, ExtractDefaults, FsEntry, Job,
-  Prefs, PreviewData, ScanPackage, UpdateStatus, VaultEntry, VaultExport, VaultImportResult
+  Prefs, PreviewData, ScanPackage, VaultEntry, VaultExport, VaultImportResult
 } from "./types";
 import { PREVIEW_MAX_BYTES } from "./types";
 import {
@@ -400,31 +400,6 @@ export async function importVault(file: File, overwrite: boolean): Promise<Vault
 export async function exportVault(): Promise<VaultExport> {
   if (mockMode) return mockExportVault();
   return request<VaultExport>("/api/vault/export");
-}
-
-export interface UpdateResult {
-  version?: string;
-  previous?: string;
-  frontend?: boolean;
-  restarting?: boolean;
-  rolledBack?: boolean;
-  message?: string;
-}
-
-export async function uploadUpdate(file: File, sha256: string): Promise<UpdateResult> {
-  const form = new FormData();
-  form.append("file", file);
-  if (sha256.trim()) form.append("sha256", sha256.trim());
-  // 更新包最大 200MB，上传时间可能远超普通请求。
-  return request<UpdateResult>("/api/admin/update", { method: "POST", body: form }, 10 * 60 * 1000);
-}
-
-export async function fetchUpdateStatus(): Promise<UpdateStatus> {
-  return request<UpdateStatus>("/api/admin/update");
-}
-
-export async function rollbackUpdate(): Promise<UpdateResult> {
-  return request<UpdateResult>("/api/admin/rollback", { method: "POST", body: "{}" });
 }
 
 export interface EncodingApplyResult {

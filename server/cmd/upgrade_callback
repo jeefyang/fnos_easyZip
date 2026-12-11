@@ -1,5 +1,5 @@
 #!/bin/sh
-### 升级后调用：fpk 覆盖安装优先于热更新，清空 versions/current/www，
+### 升级后调用：清理 0.5.x 及更早版本热更新遗留的 versions/current/www，
 ### 保留 users/ 与日志。
 mkdir -p "${TRIM_PKGVAR}/logs" 2>/dev/null
 if [ -n "$TRIM_PKGVAR" ]; then

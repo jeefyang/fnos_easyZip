@@ -333,6 +333,12 @@ func TestT3StaticAndSPAFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(s.WwwDir, "app.js"), []byte("console.log(1)"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(s.WwwDir, "assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.WwwDir, "assets", "index-abc.js"), []byte("console.log(2)"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	secret := filepath.Join(filepath.Dir(s.WwwDir), "secret.txt")
 	if err := os.WriteFile(secret, []byte("SECRET"), 0o600); err != nil {
 		t.Fatal(err)
@@ -342,9 +348,22 @@ func TestT3StaticAndSPAFallback(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "console.log") {
 		t.Fatalf("app.js status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("app.js Cache-Control = %q", got)
+	}
+	rec = serveT3(s, httptest.NewRequest(http.MethodGet, "/assets/index-abc.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("asset status=%d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, "immutable") {
+		t.Fatalf("asset Cache-Control = %q", got)
+	}
 	rec = serveT3(s, httptest.NewRequest(http.MethodGet, "/deep/route", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "INDEX") {
 		t.Fatalf("spa status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("spa Cache-Control = %q", got)
 	}
 	for _, p := range []string{"/../secret.txt", "/..\\secret.txt"} {
 		rec = serveT3(s, httptest.NewRequest(http.MethodGet, p, nil))

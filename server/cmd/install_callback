@@ -1,4 +1,10 @@
 #!/bin/bash
-### 安装后调用：准备数据目录
+### 安装后调用：准备数据目录。
+### 清理 0.5.x 及更早版本热更新遗留的 versions/current/www，
+### 否则旧的热更二进制或旧前端会继续盖住安装包内容。
 mkdir -p "${TRIM_PKGVAR}/logs" 2>/dev/null
+if [ -n "$TRIM_PKGVAR" ]; then
+  rm -rf "$TRIM_PKGVAR/versions" "$TRIM_PKGVAR/www" "$TRIM_PKGVAR/www.previous" 2>/dev/null
+  rm -f "$TRIM_PKGVAR/current" "$TRIM_PKGVAR/previous" "$TRIM_PKGVAR/pending-update" "$TRIM_PKGVAR/rollback.json" 2>/dev/null
+fi
 exit 0

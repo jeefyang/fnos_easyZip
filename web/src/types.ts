@@ -275,18 +275,6 @@ export interface CompressState {
   dictionary: string;
 }
 
-export interface UpdateStatus {
-  current: string;
-  previous?: string;
-  builtin: string;
-  pending?: string;
-  canRollback: boolean;
-  rolledBack: boolean;
-  rollbackFrom?: string;
-  rollbackTo?: string;
-  rollbackAt?: string;
-}
-
 export interface EncodingPlanItem {
   nameRaw: string;
   to: string;
@@ -322,7 +310,6 @@ export interface AppState extends Bootstrap {
   route: Route;
   mock: boolean;
   versionMismatch: boolean;
-  updateStatus: UpdateStatus | null;
   selectedIds: string[];
   currentId: string;
   scope: "current" | "all";

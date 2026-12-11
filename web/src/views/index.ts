@@ -46,9 +46,9 @@ function appbar(s: AppState): string {
         '<span class="mode-dot"></span>' + (s.mock ? "Mock" : "Live") + "</button>"
       : "") +
     (s.apiOffline ? '<span class="mode-chip offline" title="已连续多次无法连接服务">连接中断</span>' : "") +
-    '<span class="version-chip' + (s.versionMismatch ? " mismatch" : "") + '"' +
-    (s.versionMismatch ? ' title="后端已更新，前端未同步；刷新页面或更新前端包"' : "") + ">v" +
-    esc(s.context.version.app) + (s.versionMismatch ? " · 前端未同步" : "") + "</span>" +
+    '<button class="version-chip' + (s.versionMismatch ? " mismatch" : "") + '"' +
+    (s.versionMismatch ? ' data-action="reload-app" title="前后端版本不一致，点击重新加载前端"' : "") + ">v" +
+    esc(s.context.version.app) + (s.versionMismatch ? " · 版本不一致，点击刷新" : "") + "</button>" +
     "</header>";
 }
 

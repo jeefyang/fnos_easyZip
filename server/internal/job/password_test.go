@@ -53,7 +53,7 @@ func TestProbeDeniedReadFailsWithoutProbing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Submit 期间的授权已通过；模拟恢复/热更后旧授权失效，试库前必须重新判定。
+	// Submit 期间的授权已通过；模拟恢复后旧授权失效，试库前必须重新判定。
 	m.access = denyReadChecker{deny: first}
 	m.Start(context.Background())
 	defer m.Stop()
@@ -465,10 +465,18 @@ func TestCancelDuringProbe(t *testing.T) {
 	if j.State != StateCancelled {
 		t.Fatalf("state = %s, want cancelled", j.State)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := m.WaitRunning(ctx); err != nil {
-		t.Fatalf("wait running: %v", err)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		m.mu.Lock()
+		busy := len(m.probing) > 0
+		m.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("probe did not exit")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	j, err = m.Get(1000, res.Jobs[0].ID, false)
 	if err != nil {

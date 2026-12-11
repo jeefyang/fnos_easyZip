@@ -38,7 +38,7 @@ func (m *Manager) loop() {
 func (m *Manager) dispatch() {
 	for {
 		m.mu.Lock()
-		if m.stopping || m.waiting || m.ctx == nil {
+		if m.stopping || m.ctx == nil {
 			m.mu.Unlock()
 			return
 		}
@@ -168,9 +168,6 @@ func (m *Manager) startRunLocked(j *Job) context.Context {
 	j.LandingIno = 0
 	j.LandingHasID = false
 	ctx, cancel := context.WithCancel(m.ctx)
-	if len(m.running) == 0 {
-		m.idleCh = make(chan struct{})
-	}
 	m.running[j.ID] = cancel
 	if err := m.persistLocked(j.OwnerUID); err != nil {
 		slog.Warn("任务启动时写分片失败", "job", j.ID, "err", err)
@@ -293,7 +290,7 @@ func (m *Manager) probe(ctx context.Context, id string) {
 	}
 	// 与解压一样，碰归档前先过 paths.Guard 与平台读权限判定。卷组成员
 	// 一并授权，因为列表/测试可能跨卷读取。Submit 已授权过入口，但重启
-	// 恢复或热更后的任务不能依赖旧授权，绝不 fail-open。
+	// 恢复后的任务不能依赖旧授权，绝不 fail-open。
 	if access == nil {
 		m.failProbe(id, apperr.New(apperr.CodeInternal, "授权服务未配置", "反馈诊断信息"))
 		return
@@ -469,13 +466,9 @@ func applyTempSample(j *Job, size int64, now time.Time) bool {
 	return grew
 }
 
-// finishRunningLocked 释放运行槽；最后一个解压槽释放时关闭 idleCh，
-// 供热更等待「只等 running」。试库保持 queued，不在等待范围内。
+// finishRunningLocked 释放运行槽。
 func (m *Manager) finishRunningLocked(id string) {
 	delete(m.running, id)
-	if len(m.running) == 0 {
-		close(m.idleCh)
-	}
 }
 
 func (m *Manager) finishProbingLocked(id string) {

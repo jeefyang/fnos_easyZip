@@ -534,4 +534,3 @@ input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px;
 .job-icon.drag-handle { cursor: grab; }
 .job-icon.drag-handle:active { cursor: grabbing; }
 .job-more { display: flex; justify-content: center; padding: 8px 0 4px; }
-.update-actions { display: flex; gap: 6px; flex-wrap: wrap; }

@@ -37,10 +37,9 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     prefs: { ...boot.prefs, theme },
     route: routeFromHash(),
     mock,
-    // 单传二进制热更后，前端仍是旧版本：提示但不阻止运行（ADR-0005 / SPEC §15 C12）。
+    // 安装包前后端版本不一致时提示，并允许点击重新加载前端。
     versionMismatch: !mock && import.meta.env.PROD && Boolean(__EZ_WEB_VERSION__) &&
       boot.context.version.app !== __EZ_WEB_VERSION__,
-    updateStatus: null,
     selectedIds,
     currentId: current?.id ?? "",
     scope: "all",

@@ -14,10 +14,8 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -33,7 +31,6 @@ import (
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
 	"easyzip/internal/store"
-	"easyzip/internal/updater"
 	"easyzip/internal/vault"
 )
 
@@ -77,11 +74,11 @@ func main() {
 		slog.Error("create data dir", "err", err)
 		os.Exit(1)
 	}
-	// 前端目录优先级：热更 $TRIM_PKGVAR/www → 显式 --www → 安装包 target/www → 开发产物。
-	// 每个候选都要有 index.html；--www 可能指向刚被回滚删除的热更目录。
+	// 前端目录优先级：显式 --www → 安装包 target/www → 开发产物。
+	// 每个候选都要有 index.html。
 	www := ""
 	wwwCandidates := []string{
-		filepath.Join(data, "www"), *wwwDir, envJoin("TRIM_APPDEST", "www"), filepath.Join(".", "web", "dist"),
+		*wwwDir, envJoin("TRIM_APPDEST", "www"), filepath.Join(".", "web", "dist"),
 	}
 	for _, c := range wwwCandidates {
 		if c != "" && hasIndex(c) {
@@ -114,8 +111,6 @@ func main() {
 	jobs.SetPasswordTrier(password.New(st, vaultSvc, eng))
 	jobs.SetCompressor(compress.New(eng, access))
 
-	upd := updater.New(data, builtinVersion(), builtinBinary(), cmdMainPath())
-	restartCh := make(chan string, 1)
 	srv := &httpapi.Server{
 		Version:             version,
 		DataDir:             data,
@@ -129,16 +124,7 @@ func main() {
 		Vault:               vaultSvc,
 		Engine:              eng,
 		Store:               st,
-		Updater:             upd,
 		StartedAt:           time.Now(),
-	}
-	if runtime.GOOS != "windows" {
-		srv.RequestRestart = func(bin string) {
-			select {
-			case restartCh <- bin:
-			default:
-			}
-		}
 	}
 	if *socket == "" && *devUser > 0 {
 		srv.DevIdentity = &identity.Identity{UID: *devUser, Username: *devName, IsAdmin: *devAdmin}
@@ -171,28 +157,7 @@ func main() {
 		}
 	}()
 
-	var restartBin string
-	select {
-	case <-ctx.Done():
-	case restartBin = <-restartCh:
-	}
-	if restartBin != "" {
-		// 热更：任务已停、HTTP 已排空，exec 新二进制并保持 PID。
-		slog.Info("hot update restart", "binary", restartBin)
-		stop()
-		jobs.Stop()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = httpSrv.Shutdown(shutdownCtx)
-		cancel()
-		if *socket != "" {
-			_ = os.Remove(*socket)
-		}
-		if err := updater.Exec(restartBin, os.Args, os.Environ()); err != nil {
-			slog.Error("exec new binary", "err", err)
-			os.Exit(1)
-		}
-		return
-	}
+	<-ctx.Done()
 	slog.Info("shutting down")
 	jobs.Stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -201,56 +166,6 @@ func main() {
 	if *socket != "" {
 		_ = os.Remove(*socket)
 	}
-}
-
-// builtinVersion 读取安装包内置二进制的版本，作为回滚目标版本。
-// 热更进程运行时 version 是热更版本，不能代表 target/bin 里的出厂版本。
-func builtinVersion() string {
-	bin := builtinBinary()
-	if bin == "" {
-		return version
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version").Output()
-	if err != nil {
-		return version
-	}
-	got := strings.TrimSpace(string(out))
-	if got == "" {
-		return version
-	}
-	return got
-}
-
-// builtinBinary 返回安装包内置二进制，供回滚到出厂版本时使用。
-// 优先 TRIM_APPDEST/bin/easyzip；开发环境退化为当前可执行文件。
-func builtinBinary() string {
-	for _, c := range []string{
-		envJoin("TRIM_APPDEST", "bin", "easyzip"),
-		envJoin("TRIM_APPDEST", "app", "bin", "easyzip"),
-	} {
-		if c != "" && exists(c) {
-			return c
-		}
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		return resolved
-	}
-	return self
-}
-
-// cmdMainPath 返回生命周期脚本路径，热更 exec 前用它拉起 30 秒看门狗。
-func cmdMainPath() string {
-	c := envJoin("TRIM_APPDEST", "cmd", "main")
-	if c == "" || !exists(c) {
-		return ""
-	}
-	return c
 }
 
 func exists(p string) bool {

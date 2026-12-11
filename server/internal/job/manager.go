@@ -125,10 +125,8 @@ type Manager struct {
 	stop     context.CancelFunc
 	wg       sync.WaitGroup
 	wake     chan struct{}
-	idleCh   chan struct{}
 	rr       int
 	stopping bool
-	waiting  bool
 	started  bool
 
 	now   func() time.Time
@@ -162,7 +160,6 @@ func NewManager(st *store.Store, access PathChecker, svc Extractor, concurrency 
 		deleting:     make(map[string]bool),
 		stalled:      make(map[string]bool),
 		wake:         make(chan struct{}, 1),
-		idleCh:       closedChan(),
 		now:          time.Now,
 		idgen:        NewID,
 		retryDelay:   2 * time.Second,
@@ -170,12 +167,6 @@ func NewManager(st *store.Store, access PathChecker, svc Extractor, concurrency 
 		tempSample:   30 * time.Second,
 		maxHistory:   maxTerminalHistory,
 	}
-}
-
-func closedChan() chan struct{} {
-	ch := make(chan struct{})
-	close(ch)
-	return ch
 }
 
 // Start 启动调度循环。重复调用无副作用。
@@ -219,67 +210,6 @@ func (m *Manager) SetPasswordTrier(pw PasswordTrier) {
 func (m *Manager) SetCompressor(c Compressor) {
 	m.mu.Lock()
 	m.comp = c
-	m.mu.Unlock()
-}
-
-// WaitRunning 阻塞到当前没有 running 任务，或 ctx 结束。
-// 等待期间暂停派发新任务，避免热更 exec 前又有 queued 任务被启动；
-// 只等 running，queued/waiting_password 不阻塞换进程（SPEC §8.2）。
-// 试库期间任务保持 queued，不在等待范围内；新进程会重新试库。
-// 热更流程应在同一时刻只调用一次。
-func (m *Manager) WaitRunning(ctx context.Context) error {
-	m.mu.Lock()
-	if len(m.running) == 0 {
-		m.mu.Unlock()
-		return nil
-	}
-	m.waiting = true
-	ch := m.idleCh
-	m.mu.Unlock()
-
-	var err error
-	select {
-	case <-ch:
-	case <-ctx.Done():
-		err = ctx.Err()
-	}
-
-	m.mu.Lock()
-	m.waiting = false
-	m.wakeLocked()
-	m.mu.Unlock()
-	return err
-}
-
-// HoldDispatch 等待 running 清空并保持暂停派发，直到 ReleaseDispatch。
-// 热更在 Install 前调用，避免等待结束到 exec 之间又有 queued 任务被启动。
-func (m *Manager) HoldDispatch(ctx context.Context) error {
-	m.mu.Lock()
-	m.waiting = true
-	if len(m.running) == 0 {
-		m.mu.Unlock()
-		return nil
-	}
-	ch := m.idleCh
-	m.mu.Unlock()
-
-	var err error
-	select {
-	case <-ch:
-	case <-ctx.Done():
-		err = ctx.Err()
-	}
-	if err != nil {
-		m.ReleaseDispatch()
-	}
-	return err
-}
-
-// ReleaseDispatch 恢复派发；热更安装失败或本平台不支持 exec 时调用。
-func (m *Manager) ReleaseDispatch() {
-	m.mu.Lock()
-	m.waiting = false
-	m.wakeLocked()
 	m.mu.Unlock()
 }
 

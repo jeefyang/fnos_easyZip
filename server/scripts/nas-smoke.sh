@@ -2,15 +2,14 @@
 # easyzip 真机冒烟（T17）：在 fnOS 上以 root 运行，经 app.sock 驱动真实平台与引擎。
 #
 # 只读应用配置，不修改应用；测试文件全部放在 $WORKDIR 下的一次性目录，结束后清理。
-# 依赖：sh、curl、7zzs（随包）、sha256sum（仅热更步骤）。
+# 依赖：sh、curl、7zzs（随包）。
 #
 # 用法：
 #   sudo sh nas-smoke.sh --uid <登录用户的 uid> [--socket ...] [--workdir ...]
-#                        [--report ...] [--hot-update <新版本二进制>] [--keep]
+#                        [--report ...] [--keep]
 #
 # 示例：
 #   sudo sh nas-smoke.sh --uid 1000
-#   sudo sh nas-smoke.sh --uid 1000 --hot-update /tmp/easyzip-0.1.1
 #
 # 报告写到 --report（默认 /tmp/easyzip-nas-smoke-<时间>），含 app.log、
 # 生命周期日志、诊断 JSON 与 §15.3 环境证据。
@@ -24,7 +23,6 @@ ADMIN="true"
 WORKDIR=""
 VAR_DIR=""
 REPORT=""
-HOTBIN=""
 KEEP=0
 PASSES=0
 FAILS=0
@@ -50,7 +48,6 @@ while [ $# -gt 0 ]; do
     --workdir) WORKDIR="$2"; shift 2 ;;
     --var) VAR_DIR="$2"; shift 2 ;;
     --report) REPORT="$2"; shift 2 ;;
-    --hot-update) HOTBIN="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
     -h|--help) usage ;;
     *) echo "未知参数：$1" >&2; usage ;;
@@ -432,53 +429,7 @@ else
   fail "tar.zst 压缩入队" "HTTP $auth_st $(tr -d '\n' < "$BODY" | head -c 300)"
 fi
 
-# ---------- 9. 热更新（可选） ----------
-if [ -n "$HOTBIN" ]; then
-  if [ -f "$HOTBIN" ] && command -v sha256sum >/dev/null 2>&1; then
-    HOT_SHA=$(sha256sum "$HOTBIN" | awk '{print $1}')
-    st=$(curl_auth -F "file=@$HOTBIN;filename=easyzip" -F "sha256=$HOT_SHA" \
-      "http://unix/api/admin/update")
-    HOT_VER=$(jstr version)
-    if [ "$st" = "200" ] && [ -n "$HOT_VER" ]; then
-      pass "热更上传已接受（v$HOT_VER）"
-    else
-      fail "热更上传已接受" "HTTP $st $(jstr code)"
-    fi
-    n=0
-    while [ "$n" -lt 90 ]; do
-      st=$(curl_auth "http://unix/healthz")
-      [ "$(jstr version)" = "$HOT_VER" ] && break
-      sleep 2
-      n=$((n + 2))
-    done
-    if [ "$(jstr version)" = "$HOT_VER" ]; then
-      pass "热更后 healthz 返回新版本 v$HOT_VER"
-    else
-      fail "热更后 healthz 返回新版本" "version=$(jstr version) 期望=$HOT_VER"
-    fi
-    st=$(curl_auth "http://unix/api/admin/update")
-    [ "$(jbool canRollback)" = "true" ] && pass "热更状态可回滚" || fail "热更状态可回滚" "canRollback=$(jbool canRollback)"
-    st=$(curl_auth -X POST -H 'Content-Type: application/json' --data '{}' "http://unix/api/admin/rollback")
-    n=0
-    while [ "$n" -lt 90 ]; do
-      st=$(curl_auth "http://unix/healthz")
-      [ "$(jstr version)" = "$BUILTIN_VERSION" ] && break
-      sleep 2
-      n=$((n + 2))
-    done
-    if [ "$(jstr version)" = "$BUILTIN_VERSION" ]; then
-      pass "回滚后 healthz 回到 v$BUILTIN_VERSION"
-    else
-      fail "回滚后 healthz 回到内置版本" "version=$(jstr version) 期望=$BUILTIN_VERSION"
-    fi
-  else
-    warn "热更新" "缺少二进制或 sha256sum，跳过"
-  fi
-else
-  warn "热更新" "未提供 --hot-update，跳过（真机验收应执行一次）"
-fi
-
-# ---------- 10. 证据收集 ----------
+# ---------- 9. 证据收集 ----------
 st=$(curl_auth "http://unix/api/diagnostics")
 if [ "$st" = "200" ]; then
   cp "$BODY" "$RDIR/diagnostics.json" 2>/dev/null || true

@@ -23,7 +23,6 @@ import (
 	"easyzip/internal/paths"
 	"easyzip/internal/platform"
 	"easyzip/internal/store"
-	"easyzip/internal/updater"
 	"easyzip/internal/vault"
 )
 
@@ -32,7 +31,6 @@ const (
 	DefaultGatewayPrefix = "/app/easyzip"
 	maxAPIBody           = 1 << 20
 	maxVaultImportBody   = 12 << 20
-	maxUpdateBody        = updater.MaxUpload + (1 << 20)
 )
 
 // Envelope 是全部接口的统一响应信封（SPEC §9.1）。
@@ -79,11 +77,6 @@ type Server struct {
 	// Vault 是每用户密码库；未配置时不注册相关路由。
 	Vault *vault.Service
 
-	// Updater 负责热更上传、版本指针与回滚；未配置时不注册管理端点。
-	Updater *updater.Service
-	// RequestRestart 由主进程注入，用于 exec 新二进制；nil 表示安装后需手动重启。
-	RequestRestart func(binary string)
-
 	GatewayPrefix string
 	StartedAt     time.Time
 }
@@ -119,11 +112,6 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/jobs/{id}/delete-source", s.handleJobDeleteSource)
 	mux.HandleFunc("PUT /api/admin/concurrency", s.handleAdminConcurrency)
 	mux.HandleFunc("GET /api/admin/concurrency", s.handleConcurrencyGet)
-	if s.Updater != nil {
-		mux.HandleFunc("GET /api/admin/update", s.handleUpdateStatus)
-		mux.HandleFunc("POST /api/admin/update", s.handleUpdateUpload)
-		mux.HandleFunc("POST /api/admin/rollback", s.handleRollback)
-	}
 	if s.Vault != nil {
 		mux.HandleFunc("GET /api/vault", s.handleVaultList)
 		mux.HandleFunc("POST /api/vault", s.handleVaultCreate)
@@ -383,9 +371,17 @@ func (s *Server) staticHandler() http.Handler {
 			return
 		}
 		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			// Vite 产物带内容哈希，可以长缓存；index.html 与其它入口文件必须每次回源，
+			// 否则覆盖安装后 WebView 仍会加载旧前端。
+			if strings.HasPrefix(rel, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			fs.ServeHTTP(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		http.ServeFile(w, r, index)
 	})
 }
@@ -440,16 +436,13 @@ func Fail(w http.ResponseWriter, status int, code, message, hint string) {
 }
 
 // limitBody 限制 API 请求体大小，静态资源不受影响。密码库导入放宽到 12MB，
-// 以容纳 multipart 开销；单个文件仍由端点限制为 10MB。热更上传放宽到 200MB。
+// 以容纳 multipart 开销；单个文件仍由端点限制为 10MB。
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIPath(r.URL.Path) {
 			limit := int64(maxAPIBody)
 			if r.URL.Path == "/api/vault/import" {
 				limit = maxVaultImportBody
-			}
-			if r.URL.Path == "/api/admin/update" {
-				limit = maxUpdateBody
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
