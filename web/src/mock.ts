@@ -167,6 +167,7 @@ const prefs: Prefs = {
   smartExtract: true,
   deleteAfter: false,
   tryVault: true,
+  tryVaultCategories: [],
   theme: "light",
   defaultDir: "/vol1/下载",
   encoding: "auto"
@@ -322,22 +323,27 @@ export function mockClearFinished(): number {
   return before - db.jobs.length;
 }
 
-export function mockAddVault(name: string, password: string, tags: string[] = [], overwrite = false): VaultEntry {
-  const cleanName = name.trim() || "未命名密码";
-  if (overwrite) {
+export function mockAddVault(name: string, password: string, tags: string[] = [], overwrite = false, note = ""): VaultEntry {
+  const cleanName = name.trim();
+  const cleanTags = tags.length ? [...tags] : ["default"];
+  if (!overwrite && db.vault.some((entry) => entry.password === password)) {
+    throw new Error("该密码已在密码库中");
+  }
+  if (overwrite && cleanName) {
     const existing = db.vault.find((entry) => entry.name === cleanName);
     if (existing) {
       existing.password = password;
-      existing.tags = [...tags];
+      existing.tags = cleanTags;
+      existing.note = note;
       return clone(existing);
     }
   }
   const entry: VaultEntry = {
     id: "vault-" + Date.now(),
-    name: cleanName,
+    name: cleanName || "密码 " + (db.vault.length + 1),
     password,
-    tags: [...tags],
-    note: "",
+    tags: cleanTags,
+    note,
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
     source: "manual"

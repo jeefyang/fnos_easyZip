@@ -247,10 +247,21 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     ? '<select class="select small-select vault-pick" data-field="vault-password" title="从密码库选择密码">' +
       '<option value="">从密码库选择…</option>' +
       orderedGroups.map(([category, entries]) => '<optgroup label="' + esc(category) + '">' +
-        entries.map((entry) => '<option value="' + esc(entry.id) + '">' + esc(entry.name) + "</option>").join("") +
+        entries.map((entry) => '<option value="' + esc(entry.id) + '">' + esc(entry.password) + "</option>").join("") +
         "</optgroup>").join("") +
       "</select>"
     : '<select class="select small-select vault-pick" disabled title="密码库为空"><option>密码库为空</option></select>';
+  const vaultCategories = [...new Set(s.vault.flatMap((entry) => entry.tags.length ? entry.tags : ["default"]))]
+    .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const selectedCategories = s.extract.tryVaultCategories;
+  const categoryPick = s.vault.length
+    ? '<div class="vault-cat-picker"><span>试库分类</span>' +
+      '<button class="vault-chip mini' + (selectedCategories.length === 0 ? " on" : "") +
+      '" data-action="try-vault-cat" data-category="">全部</button>' +
+      vaultCategories.map((tag) => '<button class="vault-chip mini' +
+        (selectedCategories.includes(tag) ? " on" : "") + '" data-action="try-vault-cat" data-category="' +
+        esc(tag) + '">' + esc(tag) + "</button>").join("") + "</div>"
+    : "";
   return '<section class="card options">' +
     '<div class="options-h"><h3>解压选项</h3><span class="badge soft">作用于 ' + batch.length + " 个包</span></div>" +
     '<div class="scope-row"><span class="label">作用范围</span><div class="segmented">' +
@@ -270,7 +281,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     '<div class="password-field"><input type="password" data-field="password" value="' + esc(s.extract.password) +
     '" placeholder="可选，先试这个密码" autocomplete="off">' + vaultPick +
     '<div class="vault-toggle">' + switchEl({ field: "try-vault", checked: s.extract.tryVault }) +
-    "<span>密码库自动尝试</span></div>" +
+    "<span>密码库自动尝试</span></div>" + categoryPick +
     '<div class="vault-toggle">' + switchEl({ field: "save-password", checked: s.extract.savePassword }) +
     "<span>记住到密码库</span></div>" +
     '<div class="password-links">' +

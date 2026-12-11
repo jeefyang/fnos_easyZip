@@ -1,4 +1,4 @@
-export type Route = "extract" | "compress" | "queue" | "settings";
+export type Route = "extract" | "compress" | "queue" | "vault" | "settings";
 export type Theme = "light" | "dark";
 export type Encoding = "auto" | "gb18030" | "big5" | "cp932" | "cp949" | "cp1252" | "cp437";
 
@@ -83,6 +83,7 @@ export interface ExtractDefaults {
   dest: string;
   password: string;
   tryVault: boolean;
+  tryVaultCategories: string[];
   savePassword: boolean;
 }
 
@@ -171,6 +172,7 @@ export interface Prefs {
   smartExtract: boolean;
   deleteAfter: boolean;
   tryVault: boolean;
+  tryVaultCategories: string[];
   theme: Theme;
   defaultDir: string;
   encoding: Encoding;
@@ -320,7 +322,8 @@ export interface AppState extends Bootstrap {
   queueFilter: JobFilter;
   jobsCursor: string | null;
   detailJobId: string | null;
-  revealedVaultIds: string[];
+  vaultQuery: string;
+  vaultCategory: string;
   toast: string | null;
   apiOffline: boolean;
   submittingExtract: boolean;

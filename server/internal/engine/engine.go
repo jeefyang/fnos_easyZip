@@ -30,6 +30,7 @@ const (
 	KindUnrar  Kind = "unrar"
 	KindBsdtar Kind = "bsdtar"
 	KindNative Kind = "native"
+	KindGPG    Kind = "gpg"
 )
 
 // Entry 是压缩包内的一个条目。NameRaw 保留引擎输出里的原始字节，
@@ -219,6 +220,8 @@ func (m *Manager) bsdtar() *bsdtarEngine {
 
 func (m *Manager) native() *nativeEngine { return &nativeEngine{} }
 
+func (m *Manager) gpg() *gpgEngine { return &gpgEngine{m: m} }
+
 func (m *Manager) List(ctx context.Context, req ListRequest) (ListResult, error) {
 	cands, err := m.route(req.Archive, m.listCandidates(req.Archive))
 	if err != nil {
@@ -364,6 +367,8 @@ func (m *Manager) candidatesFor(f, archive string, encrypted bool) []Engine {
 	switch f {
 	case "tar.zst":
 		return []Engine{m.bsdtar()}
+	case "gpg":
+		return []Engine{m.gpg()}
 	case "tar.lz4", "lz4":
 		// Go 原生 lz4 不依赖随包 bsdtar 是否编入 liblz4，列为主引擎；
 		// bsdtar 保留为兜底（SPEC §5.1，T10）。
@@ -423,7 +428,7 @@ func unsupported(archive string) error {
 // 格式没有归档级密码；试库前对它们多列一次目录只会白读一遍数据。
 func MayBeEncrypted(name string) bool {
 	switch archiveFormat(name) {
-	case "7z", "zip", "rar", "001":
+	case "7z", "zip", "rar", "001", "gpg":
 		return true
 	}
 	return false
@@ -482,6 +487,8 @@ func formatByExt(lower string) string {
 		return "arj"
 	case strings.HasSuffix(lower, ".wim"):
 		return "wim"
+	case strings.HasSuffix(lower, ".gpg"), strings.HasSuffix(lower, ".pgp"), strings.HasSuffix(lower, ".asc"):
+		return "gpg"
 	case strings.HasSuffix(lower, ".gz"):
 		return "gz"
 	case strings.HasSuffix(lower, ".bz2"):

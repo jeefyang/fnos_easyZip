@@ -800,4 +800,3 @@ func TestStallDuringDeletingKeepsDone(t *testing.T) {
 		t.Fatalf("dest = %v, want %s", j.Dest, target)
 	}
 }
-

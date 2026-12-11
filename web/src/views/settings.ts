@@ -1,9 +1,9 @@
 import type { AppState } from "../types";
 import { ENCODINGS } from "../types";
-import { encodingLabel, esc, fmtWhen, icon, switchEl } from "../ui";
+import { encodingLabel, esc, icon, switchEl } from "../ui";
 
 function pageHead(): string {
-  return '<div class="pagehead"><div><h1>设置</h1><p>本机偏好、密码库与数据管理</p></div>' +
+  return '<div class="pagehead"><div><h1>设置</h1><p>本机偏好与数据管理</p></div>' +
     '<div class="pagehead-note">设置按用户保存</div></div>';
 }
 
@@ -34,49 +34,8 @@ function generalCard(s: AppState): string {
     switchEl({ field: "pref-delete", checked: p.deleteAfter }) + "</div>" +
     '<div class="settings-row"><div class="settings-copy"><b>默认文件名编码</b><small>中文乱码时手动指定，自动检测为默认</small></div>' +
     '<select class="select small-select" data-field="pref-encoding">' + encodingOptions + "</select></div>" +
-    "</section>";
-}
-
-function vaultCard(s: AppState): string {
-  const categories = [...new Set(s.vault.flatMap((entry) => entry.tags))];
-  const rows = s.vault.length
-    ? s.vault.map((entry) => {
-      const revealed = s.revealedVaultIds.includes(entry.id);
-      const categoryOptions = '<option value="">未分类</option>' + categories.map((tag) =>
-        '<option value="' + esc(tag) + '"' + (entry.tags[0] === tag ? " selected" : "") + ">" + esc(tag) + "</option>").join("");
-      return '<div class="vault-row"><div class="vault-main"><b>' + esc(entry.name) + "</b><small>" +
-        (entry.tags.length ? entry.tags.map((tag) => "#" + esc(tag)).join(" ") + " · " : "") +
-        (entry.lastUsedAt ? "上次使用 " + fmtWhen(entry.lastUsedAt) : "尚未使用") + "</small></div>" +
-        '<select class="select vault-cat-select" data-action="vault-category" data-id="' + esc(entry.id) + '" title="分类">' +
-        categoryOptions + "</select>" +
-        '<code class="vault-secret">' + (revealed ? esc(entry.password) : "••••••••") + "</code>" +
-        '<button class="icon-btn" data-action="vault-reveal" data-id="' + esc(entry.id) + '" title="' +
-        (revealed ? "隐藏" : "显示") + '">' + icon(revealed ? "eyeOff" : "eye") + "</button>" +
-        '<button class="icon-btn" data-action="vault-copy" data-id="' + esc(entry.id) + '" title="复制密码">' +
-        icon("copy") + "</button>" +
-        '<button class="icon-btn danger" data-action="vault-delete" data-id="' + esc(entry.id) + '" title="删除">' +
-        icon("trash") + "</button></div>";
-    }).join("")
-    : '<div class="empty-hint">' + icon("lock") + "<span>密码库还是空的，添加常用密码。</span></div>";
-  const categoryList = categories.length
-    ? '<datalist id="vault-categories">' + categories.map((tag) => '<option value="' + esc(tag) + '">').join("") + "</datalist>"
-    : "";
-  return '<section class="card settings-card" id="vault-card">' +
-    '<div class="card-h"><div><b>密码库</b> <span class="muted">' + s.vault.length + " 条</span></div>" +
-    '<span class="badge soft">本地加密</span></div>' +
-    '<div class="vault-list">' + rows + "</div>" +
-    '<form class="vault-add" data-form="vault-add">' +
-    '<input type="text" name="name" placeholder="名称，如 家里 NAS" autocomplete="off">' +
-    '<input type="password" name="password" placeholder="密码" autocomplete="new-password">' +
-    '<input type="text" name="category" class="vault-cat" list="vault-categories" placeholder="分类（可选）" autocomplete="off">' +
-    categoryList +
-    '<button class="btn small" type="submit">' + icon("plus") + "新增</button></form>" +
-    '<div class="vault-tools">' +
-    '<label class="btn small ghost" for="vault-import">' + icon("plus") + "导入 JSON/CSV/TXT</label>" +
-    '<input id="vault-import" type="file" accept=".json,.csv,.txt" hidden>' +
-    '<button class="btn small ghost" data-action="vault-export">导出 JSON</button>' +
-    "</div>" +
-    '<p class="tiny">分类可留空；同名条目按名称区分。解压时密码经 stdin 传给引擎；界面默认只显示掩码。导出文件包含明文密码。</p>' +
+    '<div class="settings-row"><div class="settings-copy"><b>密码库</b><small>' + s.vault.length + " 条，独立页面管理</small></div>" +
+    '<button class="btn small ghost" data-action="open-vault">' + icon("lock") + "打开</button></div>" +
     "</section>";
 }
 
@@ -94,7 +53,7 @@ function aboutCard(s: AppState): string {
     '<div class="kv-list">' +
     '<div><span>运行环境</span><b>' + esc(s.context.version.os) + "</b></div>" +
     '<div><span>账号</span><b>' + esc(s.context.username) + (s.context.isAdmin ? " · 管理员" : "") + "</b></div>" +
-    '<div><span>支持格式</span><b>7z / zip / rar / tar 家族 / gz / bz2 / xz / zst / lz4 / br</b></div>' +
+    '<div><span>支持格式</span><b>7z / zip / rar / tar 家族 / gz / bz2 / xz / zst / lz4 / br / gpg</b></div>' +
     "</div>" +
     "</section>";
 }
@@ -124,7 +83,7 @@ function dataCard(s: AppState): string {
 export function renderSettings(s: AppState): string {
   return '<div class="page">' + pageHead() +
     '<div class="settings-layout"><div class="settings-col">' +
-    generalCard(s) + vaultCard(s) + foldersCard(s) +
+    generalCard(s) + foldersCard(s) +
     '</div><div class="settings-col">' +
     aboutCard(s) + dataCard(s) +
     "</div></div></div>";

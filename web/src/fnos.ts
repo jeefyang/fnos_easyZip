@@ -4,7 +4,7 @@ import { TrimApp } from "@trimjs/web-app";
 
 const ARCHIVE_ACCEPT = [
   ".7z", ".zip", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2",
-  ".xz", ".txz", ".zst", ".tzst", ".lz4", ".tlz4", ".br", ".tbr", ".001"
+  ".xz", ".txz", ".zst", ".tzst", ".lz4", ".tlz4", ".br", ".tbr", ".001", ".gpg", ".pgp", ".asc"
 ];
 
 let app: TrimApp | null = null;

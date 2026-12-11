@@ -55,14 +55,15 @@ type Compressor interface {
 // Options 是「全部 N 个」或单包覆盖的入队选项。指针字段用于区分「继承」
 // 与「显式设为零值」。
 type Options struct {
-	DestMode     *string `json:"destMode,omitempty"`
-	Dest         *string `json:"dest,omitempty"`
-	SmartExtract *bool   `json:"smartExtract,omitempty"`
-	Overwrite    *string `json:"overwrite,omitempty"`
-	Encoding     *string `json:"encoding,omitempty"`
-	DeleteSource *bool   `json:"deleteSource,omitempty"`
-	TryVault     *bool   `json:"tryVault,omitempty"`
-	Password     *string `json:"password,omitempty"`
+	DestMode        *string   `json:"destMode,omitempty"`
+	Dest            *string   `json:"dest,omitempty"`
+	SmartExtract    *bool     `json:"smartExtract,omitempty"`
+	Overwrite       *string   `json:"overwrite,omitempty"`
+	Encoding        *string   `json:"encoding,omitempty"`
+	DeleteSource    *bool     `json:"deleteSource,omitempty"`
+	TryVault        *bool     `json:"tryVault,omitempty"`
+	VaultCategories *[]string `json:"vaultCategories,omitempty"`
+	Password        *string   `json:"password,omitempty"`
 }
 
 // Defaults 与 Options 同形，表示整批默认值。
@@ -527,25 +528,26 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 			})
 		}
 		j := &Job{
-			ID:           m.idgen(now),
-			OwnerUID:     uid,
-			Kind:         kind,
-			State:        StateQueued,
-			Name:         c.group.PackageName,
-			Source:       append([]string(nil), c.group.Members...),
-			Order:        order,
-			Warnings:     warnings,
-			Volumes:      volumesOf(c.group),
-			CreatedAt:    now,
-			Group:        &c.group,
-			BaseDir:      c.base,
-			DestMode:     c.opts.destMode,
-			DestDir:      c.opts.dest,
-			Encoding:     c.opts.encoding,
-			SmartExtract: c.opts.smart,
-			DeleteSource: c.opts.deleteSource,
-			TryVault:     c.opts.tryVault,
-			Password:     c.opts.password,
+			ID:              m.idgen(now),
+			OwnerUID:        uid,
+			Kind:            kind,
+			State:           StateQueued,
+			Name:            c.group.PackageName,
+			Source:          append([]string(nil), c.group.Members...),
+			Order:           order,
+			Warnings:        warnings,
+			Volumes:         volumesOf(c.group),
+			CreatedAt:       now,
+			Group:           &c.group,
+			BaseDir:         c.base,
+			DestMode:        c.opts.destMode,
+			DestDir:         c.opts.dest,
+			Encoding:        c.opts.encoding,
+			SmartExtract:    c.opts.smart,
+			DeleteSource:    c.opts.deleteSource,
+			TryVault:        c.opts.tryVault,
+			VaultCategories: append([]string(nil), c.opts.vaultCategories...),
+			Password:        c.opts.password,
 		}
 		m.jobs[j.ID] = j
 		m.userJobs[uid] = append(m.userJobs[uid], j.ID)
@@ -566,14 +568,15 @@ func (m *Manager) Submit(ctx context.Context, uid int, req SubmitRequest) (Submi
 }
 
 type resolvedOptions struct {
-	destMode     string
-	dest         string
-	overwrite    string
-	encoding     string
-	smart        bool
-	deleteSource bool
-	tryVault     bool
-	password     string
+	destMode        string
+	dest            string
+	overwrite       string
+	encoding        string
+	smart           bool
+	deleteSource    bool
+	tryVault        bool
+	vaultCategories []string
+	password        string
 }
 
 func resolveOptions(def Defaults, item *Options) (resolvedOptions, error) {
@@ -599,6 +602,14 @@ func resolveOptions(def Defaults, item *Options) (resolvedOptions, error) {
 		}
 		if o.TryVault != nil {
 			r.tryVault = *o.TryVault
+		}
+		if o.VaultCategories != nil {
+			r.vaultCategories = r.vaultCategories[:0]
+			for _, raw := range *o.VaultCategories {
+				if tag := strings.TrimSpace(raw); tag != "" {
+					r.vaultCategories = append(r.vaultCategories, tag)
+				}
+			}
 		}
 		if o.Password != nil {
 			r.password = *o.Password

@@ -30,6 +30,12 @@
 - `server/internal/engine/testdata` 中的 `rar5.rar`、`comp.rar` 来自 libarchive 测试集（BSD-2-Clause）。
 - `rar3-old.*`、`rar3-vols.part*.rar`、`rar3-comment-psw.rar`、`rar5-hpsw.rar` 来自 markokr/rarfile 测试文件（ISC）。
 
+## 第三方依赖
+
+- `golang.org/x/crypto`（BSD-3-Clause）：GPG（OpenPGP）口令解密使用其 `openpgp` 包。
+- `golang.org/x/text`（BSD-3-Clause）：文件名编码处理。
+- `github.com/klauspost/compress`、`github.com/andybalholm/brotli`、`github.com/pierrec/lz4`：纯 Go 压缩流。
+
 ## 许可证边界
 
 100zip v0.5.23 起改为 Proprietary，禁止修改、逆向与派生。本项目只使用 v0.5.20（MIT）的代码；

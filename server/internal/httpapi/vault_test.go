@@ -176,10 +176,26 @@ func TestVaultHTTPValidation(t *testing.T) {
 	body := bytes.NewBufferString(`{"name":""}`)
 	rec := serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "2200", body, "application/json"))
 	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty password = %d %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeVault(t, rec); resp.Error == nil || resp.Error.Message != "密码不能为空" {
+		t.Fatalf("validation error = %+v", resp.Error)
+	}
+
+	body = bytes.NewBufferString(`{"name":"","password":"only-password"}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "2200", body, "application/json"))
+	if rec.Code != http.StatusOK {
 		t.Fatalf("empty name = %d %s", rec.Code, rec.Body.String())
 	}
-	if resp := decodeVault(t, rec); resp.Error == nil || resp.Error.Message != "名称不能为空" {
-		t.Fatalf("validation error = %+v", resp.Error)
+	created := decodeVault(t, rec)
+	var payload struct {
+		Entry vault.Entry `json:"entry"`
+	}
+	if err := json.Unmarshal(created.Data, &payload); err != nil {
+		t.Fatalf("decode created: %v body=%s", err, rec.Body.String())
+	}
+	if payload.Entry.Name != "密码" || payload.Entry.Password != "only-password" {
+		t.Fatalf("auto-named entry = %+v", payload.Entry)
 	}
 
 	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault/export", "2200", nil, ""))

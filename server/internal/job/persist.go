@@ -14,17 +14,18 @@ type jobsFile struct {
 // dev/ino/size/mtime 快照，重启后删源仍按入队时身份核对。
 type jobRecord struct {
 	Job
-	Group        *extract.Group `json:"group,omitempty"`
-	BaseDir      string         `json:"baseDir,omitempty"`
-	DestMode     string         `json:"destMode,omitempty"`
-	DestDir      string         `json:"destDir,omitempty"`
-	Encoding     string         `json:"encoding,omitempty"`
-	SmartExtract bool           `json:"smartExtract"`
-	DeleteSource bool           `json:"deleteSource"`
-	TryVault     bool           `json:"tryVault"`
-	LandingDev   uint64         `json:"landingDev,omitempty"`
-	LandingIno   uint64         `json:"landingIno,omitempty"`
-	LandingHasID bool           `json:"landingHasID,omitempty"`
+	Group           *extract.Group `json:"group,omitempty"`
+	BaseDir         string         `json:"baseDir,omitempty"`
+	DestMode        string         `json:"destMode,omitempty"`
+	DestDir         string         `json:"destDir,omitempty"`
+	Encoding        string         `json:"encoding,omitempty"`
+	SmartExtract    bool           `json:"smartExtract"`
+	DeleteSource    bool           `json:"deleteSource"`
+	TryVault        bool           `json:"tryVault"`
+	VaultCategories []string       `json:"vaultCategories,omitempty"`
+	LandingDev      uint64         `json:"landingDev,omitempty"`
+	LandingIno      uint64         `json:"landingIno,omitempty"`
+	LandingHasID    bool           `json:"landingHasID,omitempty"`
 
 	CompressFormat string `json:"compressFormat,omitempty"`
 	CompressLevel  int    `json:"compressLevel,omitempty"`
@@ -43,18 +44,19 @@ func toRecord(j *Job) jobRecord {
 	cp.Progress = nil
 	cp.CurrentFile = nil
 	return jobRecord{
-		Job:          *cp,
-		Group:        j.Group,
-		BaseDir:      j.BaseDir,
-		DestMode:     j.DestMode,
-		DestDir:      j.DestDir,
-		Encoding:     j.Encoding,
-		SmartExtract: j.SmartExtract,
-		DeleteSource: j.DeleteSource,
-		TryVault:     j.TryVault,
-		LandingDev:   j.LandingDev,
-		LandingIno:   j.LandingIno,
-		LandingHasID: j.LandingHasID,
+		Job:             *cp,
+		Group:           j.Group,
+		BaseDir:         j.BaseDir,
+		DestMode:        j.DestMode,
+		DestDir:         j.DestDir,
+		Encoding:        j.Encoding,
+		SmartExtract:    j.SmartExtract,
+		DeleteSource:    j.DeleteSource,
+		TryVault:        j.TryVault,
+		VaultCategories: append([]string(nil), j.VaultCategories...),
+		LandingDev:      j.LandingDev,
+		LandingIno:      j.LandingIno,
+		LandingHasID:    j.LandingHasID,
 
 		CompressFormat: j.CompressFormat,
 		CompressLevel:  j.CompressLevel,
@@ -78,6 +80,7 @@ func fromRecord(rec jobRecord) *Job {
 	j.SmartExtract = rec.SmartExtract
 	j.DeleteSource = rec.DeleteSource
 	j.TryVault = rec.TryVault
+	j.VaultCategories = append([]string(nil), rec.VaultCategories...)
 	j.LandingDev = rec.LandingDev
 	j.LandingIno = rec.LandingIno
 	j.LandingHasID = rec.LandingHasID

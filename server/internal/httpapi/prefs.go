@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"easyzip/internal/apperr"
 	"easyzip/internal/codepage"
@@ -13,12 +14,13 @@ import (
 )
 
 type prefsPatch struct {
-	SmartExtract *bool   `json:"smartExtract"`
-	DeleteAfter  *bool   `json:"deleteAfter"`
-	TryVault     *bool   `json:"tryVault"`
-	Theme        *string `json:"theme"`
-	DefaultDir   *string `json:"defaultDir"`
-	Encoding     *string `json:"encoding"`
+	SmartExtract       *bool     `json:"smartExtract"`
+	DeleteAfter        *bool     `json:"deleteAfter"`
+	TryVault           *bool     `json:"tryVault"`
+	TryVaultCategories *[]string `json:"tryVaultCategories"`
+	Theme              *string   `json:"theme"`
+	DefaultDir         *string   `json:"defaultDir"`
+	Encoding           *string   `json:"encoding"`
 }
 
 func (s *Server) prefsUID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -81,6 +83,26 @@ func (s *Server) handlePrefsPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	tryVaultCategories := []string{}
+	if patch.TryVaultCategories != nil {
+		seen := make(map[string]bool, len(*patch.TryVaultCategories))
+		for _, raw := range *patch.TryVaultCategories {
+			tag := strings.TrimSpace(raw)
+			if tag == "" || seen[tag] {
+				continue
+			}
+			if utf8.RuneCountInString(tag) > 64 {
+				Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "密码库分类最多 64 个字符", "选择已有分类或缩短名称")
+				return
+			}
+			seen[tag] = true
+			tryVaultCategories = append(tryVaultCategories, tag)
+		}
+		if len(tryVaultCategories) > 20 {
+			Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "最多选择 20 个分类", "减少分类数量")
+			return
+		}
+	}
 	prefs, err := s.Store.UpdatePrefs(uid, func(p *store.Prefs) error {
 		if patch.SmartExtract != nil {
 			p.SmartExtract = *patch.SmartExtract
@@ -90,6 +112,9 @@ func (s *Server) handlePrefsPut(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.TryVault != nil {
 			p.TryVault = *patch.TryVault
+		}
+		if patch.TryVaultCategories != nil {
+			p.TryVaultCategories = tryVaultCategories
 		}
 		if patch.Theme != nil {
 			p.Theme = *patch.Theme

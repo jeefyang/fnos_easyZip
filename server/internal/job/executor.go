@@ -272,6 +272,7 @@ func (m *Manager) probe(ctx context.Context, id string) {
 	owner := j.OwnerUID
 	explicit := j.Password
 	tryVault := j.TryVault
+	vaultCategories := append([]string(nil), j.VaultCategories...)
 	// passwordTried 在本作业内累加（SPEC §8.3）；本次进度从既有值继续。
 	triedBase := j.PasswordTried
 	var sources []string
@@ -321,10 +322,11 @@ func (m *Manager) probe(ctx context.Context, id string) {
 	archive := results[0].Path
 
 	res, err := pw.Try(ctx, password.Request{
-		UID:      strconv.Itoa(owner),
-		Archive:  archive,
-		Explicit: explicit,
-		Auto:     tryVault,
+		UID:        strconv.Itoa(owner),
+		Archive:    archive,
+		Explicit:   explicit,
+		Auto:       tryVault,
+		Categories: vaultCategories,
 		Progress: func(tried, total int, c password.Candidate) {
 			m.mu.Lock()
 			if cur := m.jobs[id]; cur != nil {

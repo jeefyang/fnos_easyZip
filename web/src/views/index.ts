@@ -5,11 +5,13 @@ import { renderCompress } from "./compress";
 import { renderEncodingPrompt, renderPasswordPrompt, renderPicker } from "./modals";
 import { renderQueue } from "./queue";
 import { renderSettings } from "./settings";
+import { renderVault } from "./vault";
 
-const tabs: { route: Route; label: string; icon: "archive" | "compress" | "queue" | "settings" }[] = [
+const tabs: { route: Route; label: string; icon: "archive" | "compress" | "queue" | "lock" | "settings" }[] = [
   { route: "extract", label: "解压", icon: "archive" },
   { route: "compress", label: "压缩", icon: "compress" },
   { route: "queue", label: "队列", icon: "queue" },
+  { route: "vault", label: "密码", icon: "lock" },
   { route: "settings", label: "设置", icon: "settings" }
 ];
 
@@ -18,6 +20,7 @@ function renderView(s: AppState): string {
     case "extract": return renderExtract(s);
     case "compress": return renderCompress(s);
     case "queue": return renderQueue(s);
+    case "vault": return renderVault(s);
     case "settings": return renderSettings(s);
   }
 }

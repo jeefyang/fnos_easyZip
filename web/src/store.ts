@@ -6,7 +6,7 @@ export interface Store {
   subscribe(listener: () => void): () => void;
 }
 
-const routes: Route[] = ["extract", "compress", "queue", "settings"];
+const routes: Route[] = ["extract", "compress", "queue", "vault", "settings"];
 
 export function routeFromHash(): Route {
   const raw = window.location.hash.replace(/^#\/?/, "").split("?")[0] || "extract";
@@ -50,7 +50,8 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     queueFilter: "all",
     jobsCursor: null,
     detailJobId: null,
-    revealedVaultIds: [],
+    vaultQuery: "",
+    vaultCategory: "",
     toast: null,
     apiOffline: false,
     submittingExtract: false,
@@ -60,6 +61,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
       dest: boot.prefs.defaultDir,
       password: "",
       tryVault: boot.prefs.tryVault ?? true,
+      tryVaultCategories: boot.prefs.tryVaultCategories || [],
       savePassword: true
     },
     compress: {

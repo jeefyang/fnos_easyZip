@@ -43,6 +43,7 @@ type Entry struct {
 
 var (
 	ErrNameExists     = errors.New("vault: name already exists")
+	ErrPasswordExists = errors.New("vault: password already exists")
 	ErrNotFound       = errors.New("vault: entry not found")
 	ErrTooManyEntries = errors.New("vault: too many entries")
 	ErrMissingKey     = errors.New("vault: vault exists but vault.key is missing")
@@ -100,6 +101,8 @@ func (s *Service) Get(uid, id string) (Entry, bool, error) {
 }
 
 // Create 新增条目；同名时只有 overwrite 为真才覆盖密码、标签与备注。
+// 名称为空时自动命名为「密码」并保证不重名。密码与库内已有条目重复时
+// 返回 ErrPasswordExists，避免同一密码反复入库。
 func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 	in.ID = ""
 	in.CreatedAt = nowUTC()
@@ -107,8 +110,18 @@ func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 	if in.Source == "" {
 		in.Source = SourceManual
 	}
+	unnamed := strings.TrimSpace(in.Name) == ""
+	if unnamed {
+		in.Name = "密码"
+	}
+	if in.Password == "" {
+		return Entry{}, &ValidationError{Message: "密码不能为空"}
+	}
 	if err := normalizeEntry(&in); err != nil {
 		return Entry{}, err
+	}
+	if len(in.Tags) == 0 {
+		in.Tags = []string{"default"}
 	}
 
 	key, err := s.ensureKey(uid)
@@ -120,6 +133,9 @@ func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 		entries, err := decodeEntries(key, old, found)
 		if err != nil {
 			return nil, err
+		}
+		if unnamed {
+			in.Name = autoName(entries)
 		}
 		for i := range entries {
 			if entries[i].Name != in.Name {
@@ -138,6 +154,11 @@ func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 			entries[i] = updated
 			out = updated
 			return encryptEntries(key, entries)
+		}
+		for i := range entries {
+			if in.Password != "" && entries[i].Password == in.Password {
+				return nil, ErrPasswordExists
+			}
 		}
 		if len(entries) >= MaxEntries {
 			return nil, ErrTooManyEntries
@@ -305,6 +326,22 @@ func (s *Service) ensureKey(uid string) ([]byte, error) {
 		return nil, err
 	}
 	return key, nil
+}
+
+func autoName(entries []Entry) string {
+	used := make(map[string]bool, len(entries))
+	for i := range entries {
+		used[entries[i].Name] = true
+	}
+	if !used["密码"] {
+		return "密码"
+	}
+	for i := 2; ; i++ {
+		name := fmt.Sprintf("密码 (%d)", i)
+		if !used[name] {
+			return name
+		}
+	}
 }
 
 func normalizeEntry(e *Entry) error {

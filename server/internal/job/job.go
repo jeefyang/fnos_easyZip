@@ -116,7 +116,9 @@ type Job struct {
 	SmartExtract bool           `json:"-"`
 	DeleteSource bool           `json:"-"`
 	TryVault     bool           `json:"-"`
-	Password     string         `json:"-"`
+	// VaultCategories 限制自动试库只使用这些分类的条目；空表示全部分类。
+	VaultCategories []string `json:"-"`
+	Password        string   `json:"-"`
 	// Prepared 表示本次尝试的密码已由试库解析完成（命中或确认未加密）。
 	// 只在内存里有效；重启或用户补密码后重新解析。
 	Prepared bool `json:"-"`

@@ -208,8 +208,8 @@ func TestCandidateOrderAndHit(t *testing.T) {
 func TestAllFailedCountsEachEntry(t *testing.T) {
 	svc, _, v, archive, fake := setup(t)
 	uid := "1001"
-	mustEntry(t, v, uid, "a", "same")
-	mustEntry(t, v, uid, "b", "same")
+	mustEntry(t, v, uid, "a", "same-1")
+	mustEntry(t, v, uid, "b", "same-2")
 	fake.accept = "never"
 
 	res, err := svc.Try(context.Background(), Request{UID: uid, Archive: archive, Auto: true})
@@ -358,5 +358,37 @@ func TestContextCancellation(t *testing.T) {
 	cancel()
 	if _, err := svc.Try(ctx, Request{UID: uid, Archive: archive, Explicit: "pw1"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+}
+
+func TestCategoryFilterLimitsCandidates(t *testing.T) {
+	svc, _, v, archive, fake := setup(t)
+	uid := "1103"
+	if _, err := v.Create(uid, vault.Entry{Name: "a", Password: "pw-a", Tags: []string{"常用"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Create(uid, vault.Entry{Name: "b", Password: "pw-b", Tags: []string{"工作"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Create(uid, vault.Entry{Name: "c", Password: "pw-c"}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.accept = "pw-c"
+	res, err := svc.Try(context.Background(), Request{UID: uid, Archive: archive, Auto: true, Categories: []string{"default"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Hit == nil || res.Hit.Password != "pw-c" || res.Tried != 1 {
+		t.Fatalf("default filter result = %+v", res)
+	}
+
+	fake.accept = "pw-b"
+	res, err = svc.Try(context.Background(), Request{UID: uid, Archive: archive, Auto: true, Categories: []string{"常用", "工作"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Hit == nil || res.Hit.Password != "pw-b" || res.Tried != 2 {
+		t.Fatalf("multi-category result = %+v", res)
 	}
 }

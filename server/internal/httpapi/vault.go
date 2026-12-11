@@ -177,6 +177,8 @@ func (s *Server) failVault(w http.ResponseWriter, err error) {
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), ie.Message, "修改或检查文件后重试")
 	case errors.Is(err, vault.ErrNameExists):
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "同名条目已存在", "确认覆盖后重试")
+	case errors.Is(err, vault.ErrPasswordExists):
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "该密码已在密码库中", "直接使用已有条目，无需重复添加")
 	case errors.Is(err, vault.ErrNotFound):
 		Fail(w, http.StatusNotFound, string(apperr.CodePathNotFound), "密码库条目不存在", "刷新后重试")
 	case errors.Is(err, vault.ErrTooManyEntries):

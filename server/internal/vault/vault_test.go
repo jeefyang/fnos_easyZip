@@ -189,9 +189,9 @@ func TestEntryLimit(t *testing.T) {
 	s, _, _ := newService(t)
 	uid := "1004"
 	for i := 0; i < MaxEntries; i++ {
-		mustCreate(t, s, uid, "name-"+strconv.Itoa(i), "pw")
+		mustCreate(t, s, uid, "name-"+strconv.Itoa(i), "pw-"+strconv.Itoa(i))
 	}
-	if _, err := s.Create(uid, Entry{Name: "one-too-many", Password: "pw"}, false); !errors.Is(err, ErrTooManyEntries) {
+	if _, err := s.Create(uid, Entry{Name: "one-too-many", Password: "pw-final"}, false); !errors.Is(err, ErrTooManyEntries) {
 		t.Fatalf("entry 501 error = %v, want ErrTooManyEntries", err)
 	}
 }
@@ -250,7 +250,7 @@ func TestConcurrentCreate(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := s.Create(uid, Entry{Name: "name-" + strconv.Itoa(i), Password: "pw"}, false); err != nil {
+			if _, err := s.Create(uid, Entry{Name: "name-" + strconv.Itoa(i), Password: "pw-" + strconv.Itoa(i)}, false); err != nil {
 				errs <- err
 			}
 		}(i)
@@ -284,5 +284,33 @@ func TestExportShape(t *testing.T) {
 	parsed, err := Parse(blob, "json")
 	if err != nil || len(parsed) != 1 || parsed[0].Entry.Password != "pw" {
 		t.Fatalf("reparse export: %+v err=%v", parsed, err)
+	}
+}
+
+func TestDuplicatePasswordRejected(t *testing.T) {
+	s, _, _ := newService(t)
+	uid := "1101"
+	mustCreate(t, s, uid, "a", "same-password")
+	if _, err := s.Create(uid, Entry{Name: "b", Password: "same-password"}, false); !errors.Is(err, ErrPasswordExists) {
+		t.Fatalf("duplicate password = %v, want ErrPasswordExists", err)
+	}
+}
+
+func TestUnnamedEntriesGetSequentialNames(t *testing.T) {
+	s, _, _ := newService(t)
+	uid := "1102"
+	first, err := s.Create(uid, Entry{Password: "one"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Create(uid, Entry{Password: "two"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Name != "密码" || second.Name != "密码 (2)" {
+		t.Fatalf("auto names = %q, %q", first.Name, second.Name)
+	}
+	if len(first.Tags) != 1 || first.Tags[0] != "default" {
+		t.Fatalf("default tags = %+v", first.Tags)
 	}
 }

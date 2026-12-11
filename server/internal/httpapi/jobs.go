@@ -243,6 +243,16 @@ func (s *Server) saveJobPassword(uid int, name, password string, jobs []*job.Job
 	if err == nil {
 		return &entry, nil
 	}
+	if errors.Is(err, vault.ErrPasswordExists) {
+		entries, listErr := s.Vault.List(user)
+		if listErr == nil {
+			for i := range entries {
+				if entries[i].Password == password {
+					return &entries[i], nil
+				}
+			}
+		}
+	}
 	if errors.Is(err, vault.ErrNameExists) {
 		entries, listErr := s.Vault.List(user)
 		if listErr == nil {

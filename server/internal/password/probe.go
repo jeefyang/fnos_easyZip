@@ -54,13 +54,15 @@ type Result struct {
 // ProgressFunc 在每个候选开始前调用，tried 从 1 开始。
 type ProgressFunc func(tried, total int, c Candidate)
 
-// Request 是一次试库请求。
+// Request 是一次试库请求。Categories 非空时只使用带这些分类标签的库内
+// 条目；未分类条目按 default 分类处理。
 type Request struct {
-	UID      string
-	Archive  string
-	Explicit string
-	Auto     bool
-	Progress ProgressFunc
+	UID        string
+	Archive    string
+	Explicit   string
+	Auto       bool
+	Categories []string
+	Progress   ProgressFunc
 }
 
 // Service 串行化全局试库。
@@ -186,9 +188,28 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 	if err != nil {
 		return nil, err
 	}
+	inCategory := func(e vault.Entry) bool {
+		if len(req.Categories) == 0 {
+			return true
+		}
+		tags := e.Tags
+		if len(tags) == 0 {
+			tags = []string{"default"}
+		}
+		for _, tag := range tags {
+			for _, want := range req.Categories {
+				if tag == want {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	byID := make(map[string]vault.Entry, len(entries))
 	for _, e := range entries {
-		byID[e.ID] = e
+		if inCategory(e) {
+			byID[e.ID] = e
+		}
 	}
 
 	meta, err := s.store.LoadArchiveMeta(req.UID)
@@ -206,9 +227,15 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 		return nil, err
 	}
 	for _, e := range recent {
+		if !inCategory(e) {
+			continue
+		}
 		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceRecent})
 	}
 	for _, e := range entries {
+		if !inCategory(e) {
+			continue
+		}
 		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceVault})
 	}
 	return out, nil

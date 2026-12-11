@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -99,6 +100,8 @@ func TestNewRejectsRootSymlink(t *testing.T) {
 	requirePerm(t, target, 0o755)
 }
 
+func prefsEqual(a, b Prefs) bool { return reflect.DeepEqual(a, b) }
+
 func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 	s, _ := newTestStore(t)
 	uid := "1000"
@@ -107,17 +110,18 @@ func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPrefs: %v", err)
 	}
-	if got != DefaultPrefs() {
+	if !prefsEqual(got, DefaultPrefs()) {
 		t.Fatalf("default prefs = %+v, want %+v", got, DefaultPrefs())
 	}
 
 	want := Prefs{
-		SmartExtract: false,
-		DeleteAfter:  true,
-		TryVault:     false,
-		Theme:        ThemeDark,
-		DefaultDir:   "/data/downloads",
-		Encoding:     "gbk",
+		SmartExtract:       false,
+		DeleteAfter:        true,
+		TryVault:           false,
+		TryVaultCategories: []string{},
+		Theme:              ThemeDark,
+		DefaultDir:         "/data/downloads",
+		Encoding:           "gbk",
 	}
 	if err := s.SavePrefs(uid, want); err != nil {
 		t.Fatalf("SavePrefs: %v", err)
@@ -126,7 +130,7 @@ func TestPrefsDefaultsAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPrefs after save: %v", err)
 	}
-	if got != want {
+	if !prefsEqual(got, want) {
 		t.Fatalf("prefs = %+v, want %+v", got, want)
 	}
 
@@ -162,8 +166,8 @@ func TestPrefsPartialDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPrefs: %v", err)
 	}
-	want := Prefs{SmartExtract: false, DeleteAfter: false, TryVault: true, Theme: ThemeDark, DefaultDir: "", Encoding: EncodingAuto}
-	if got != want {
+	want := Prefs{SmartExtract: false, DeleteAfter: false, TryVault: true, TryVaultCategories: []string{}, Theme: ThemeDark, DefaultDir: "", Encoding: EncodingAuto}
+	if !prefsEqual(got, want) {
 		t.Fatalf("partial prefs = %+v, want %+v", got, want)
 	}
 
@@ -191,7 +195,7 @@ func TestPrefsCorruptionRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPrefs on corrupt file: %v", err)
 	}
-	if got != DefaultPrefs() {
+	if !prefsEqual(got, DefaultPrefs()) {
 		t.Fatalf("recovered prefs = %+v, want defaults", got)
 	}
 
@@ -219,7 +223,7 @@ func TestPrefsCorruptionRecovery(t *testing.T) {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatalf("rebuilt prefs is not JSON: %v", err)
 	}
-	if decoded != DefaultPrefs() {
+	if !prefsEqual(decoded, DefaultPrefs()) {
 		t.Fatalf("rebuilt prefs = %+v", decoded)
 	}
 }
@@ -236,7 +240,7 @@ func TestPrefsNullIsQuarantined(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPrefs on null: %v", err)
 	}
-	if got != DefaultPrefs() {
+	if !prefsEqual(got, DefaultPrefs()) {
 		t.Fatalf("prefs after null = %+v, want defaults", got)
 	}
 	backups, err := filepath.Glob(filepath.Join(dir, "prefs.json.bad-*"))
@@ -654,7 +658,7 @@ func TestMissingFiles(t *testing.T) {
 		t.Fatalf("ReadJSON missing: found=%v err=%v", found, err)
 	}
 	p, err := s.LoadPrefs(uid)
-	if err != nil || p != DefaultPrefs() {
+	if err != nil || !prefsEqual(p, DefaultPrefs()) {
 		t.Fatalf("LoadPrefs missing: %+v err=%v", p, err)
 	}
 	m, err := s.LoadArchiveMeta(uid)

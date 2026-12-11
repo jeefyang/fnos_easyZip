@@ -166,7 +166,8 @@ export async function createExtractJobs(archives: ArchiveItem[], extract: Extrac
         dest: extract.destMode === "custom" ? extract.dest : "",
         overwrite: "rename",
         password: extract.password || null,
-        tryVault: extract.tryVault
+        tryVault: extract.tryVault,
+        vaultCategories: extract.tryVaultCategories
       }
     })
   });
@@ -366,12 +367,13 @@ export async function addVaultEntry(
   name: string,
   password: string,
   tags: string[] = [],
-  overwrite = false
+  overwrite = false,
+  note = ""
 ): Promise<VaultEntry> {
-  if (mockMode) return mockAddVault(name, password, tags, overwrite);
+  if (mockMode) return mockAddVault(name, password, tags, overwrite, note);
   const data = await request<{ entry?: VaultEntry }>("/api/vault", {
     method: "POST",
-    body: JSON.stringify({ name, password, tags, overwrite })
+    body: JSON.stringify({ name, password, tags, note, overwrite })
   });
   if (!data.entry) throw new Error("服务端没有返回条目");
   return normalizeVaultEntry(data.entry);

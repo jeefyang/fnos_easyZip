@@ -1,7 +1,7 @@
 import "./style.css";
 import type {
   AppState, ArchiveEntry, ArchiveItem, FileNode, Job, JobFilter, PickerPurpose, Prefs, Route,
-  ScanPackage, Theme, VaultEntry
+  ScanPackage, Theme
 } from "./types";
 import {
   addVaultEntry, ApiError, applyEncodingFix, authorizePaths, bootstrap as bootstrapApi, cancelJob, clearFinished,
@@ -645,24 +645,13 @@ async function confirmPicker(): Promise<void> {
   if (added !== null) closePicker();
 }
 
-function uniqueVaultName(name: string, vault: VaultEntry[]): string {
-  const base = name.trim() || "已保存密码";
-  const used = new Set(vault.map((entry) => entry.name));
-  if (!used.has(base)) return base;
-  for (let i = 2; i < 1000; i++) {
-    const candidate = base + " (" + i + ")";
-    if (!used.has(candidate)) return candidate;
-  }
-  return base + " " + Date.now();
-}
-
 // 用户输入过的密码默认记住：库里已有同一密码时不重复新增。
-async function rememberPassword(name: string, password: string, silent = false): Promise<boolean> {
+async function rememberPassword(_name: string, password: string, silent = false): Promise<boolean> {
   if (!password) return false;
   const current = store.get();
   if (current.vault.some((entry) => entry.password === password)) return false;
   try {
-    const entry = await addVaultEntry(uniqueVaultName(name, current.vault), password);
+    const entry = await addVaultEntry("", password);
     store.set({ vault: [...store.get().vault, entry] });
     if (!silent) showToast("密码已存入密码库");
     return true;
@@ -1155,10 +1144,26 @@ function handleClick(event: Event): void {
       break;
     }
     case "open-vault": {
-      navigate("settings");
-      window.setTimeout(() => {
-        document.getElementById("vault-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 0);
+      navigate("vault");
+      break;
+    }
+    case "vault-filter": {
+      store.set({ vaultCategory: target.dataset.category || "" });
+      break;
+    }
+    case "vault-clear-filter":
+      store.set({ vaultQuery: "", vaultCategory: "" });
+      break;
+    case "try-vault-cat": {
+      const category = target.dataset.category || "";
+      const current = store.get();
+      const selected = category
+        ? (current.extract.tryVaultCategories.includes(category)
+          ? current.extract.tryVaultCategories.filter((tag) => tag !== category)
+          : [...current.extract.tryVaultCategories, category])
+        : [];
+      store.set({ extract: { ...current.extract, tryVaultCategories: selected } });
+      persistPrefs({ tryVaultCategories: selected });
       break;
     }
     case "vault-copy": {
@@ -1287,16 +1292,6 @@ function handleClick(event: Event): void {
       setTheme(theme);
       break;
     }
-    case "vault-reveal": {
-      const s = store.get();
-      const revealed = s.revealedVaultIds.includes(id);
-      store.set({
-        revealedVaultIds: revealed
-          ? s.revealedVaultIds.filter((value) => value !== id)
-          : [...s.revealedVaultIds, id]
-      });
-      break;
-    }
     case "vault-delete": {
       if (!window.confirm("从密码库删除这个条目？")) break;
       void deleteVaultEntry(id).then((ok) => {
@@ -1392,10 +1387,10 @@ function handleChange(event: Event): void {
     const entry = s.vault.find((item) => item.id === (input.dataset.id || ""));
     if (!entry) return;
     const category = input.value.trim();
-    void addVaultEntry(entry.name, entry.password, category ? [category] : [], true).then((updated) => {
+    void addVaultEntry(entry.name, entry.password, [category || "default"], true, entry.note).then((updated) => {
       const current = store.get();
       store.set({ vault: current.vault.map((item) => item.id === updated.id ? updated : item) });
-      showToast(category ? "已移到分类：" + category : "已设为未分类");
+      showToast(category ? "已移到分类：" + category : "已移到分类：default");
     }).catch((error) => showToast("修改分类失败：" + errorText(error)));
     return;
   }
@@ -1467,7 +1462,7 @@ function handleChange(event: Event): void {
       if (!entry) return;
       store.set({ extract: { ...s.extract, password: entry.password } });
       const category = entry.tags[0];
-      showToast("已填入密码库条目：" + entry.name + (category ? "（" + category + "）" : ""));
+      showToast("已填入密码" + (category ? "（" + category + "）" : ""));
       break;
     }
     case "dest":
@@ -1609,21 +1604,29 @@ function handleSubmit(event: Event): void {
     return;
   }
   if (formKind === "vault-add") {
-    const nameField = form.elements.namedItem("name");
     const passwordField = form.elements.namedItem("password");
     const categoryField = form.elements.namedItem("category");
-    const name = nameField instanceof HTMLInputElement ? nameField.value.trim() : "";
+    const noteField = form.elements.namedItem("note");
     const password = passwordField instanceof HTMLInputElement ? passwordField.value : "";
     const category = categoryField instanceof HTMLInputElement ? categoryField.value.trim() : "";
-    if (!name || !password) {
-      showToast("名称和密码都不能为空");
+    const note = noteField instanceof HTMLInputElement ? noteField.value.trim() : "";
+    if (!password) {
+      showToast("请输入密码");
       return;
     }
-    void addVaultEntry(name, password, category ? [category] : []).then((entry) => {
-      const s = store.get();
-      store.set({ vault: [...s.vault, entry] });
+    const s = store.get();
+    const existing = s.vault.find((entry) => entry.password === password);
+    if (existing) {
+      const where = "分类「" + (existing.tags[0] || "default") + "」";
+      showToast("这个密码已在密码库中（" + where + "），无需重复添加");
+      return;
+    }
+    const tags = [category || "default"];
+    void addVaultEntry("", password, tags, false, note).then((entry) => {
       form.reset();
-      showToast(category ? "已加入密码库：" + category : "已加入密码库");
+      const current = store.get();
+      store.set({ vault: [...current.vault, entry] });
+      showToast("已加入密码库：" + tags[0]);
     }).catch((error) => showToast("新增密码失败：" + errorText(error)));
   }
 }
@@ -1661,6 +1664,12 @@ async function boot(): Promise<void> {
   store.subscribe(render);
   appEl.addEventListener("click", handleClick);
   appEl.addEventListener("change", handleChange);
+  appEl.addEventListener("input", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.dataset.field !== "vault-query") return;
+    const s = store.get();
+    if (s.vaultQuery !== input.value) store.set({ vaultQuery: input.value });
+  });
   appEl.addEventListener("submit", handleSubmit);
   appEl.addEventListener("dragstart", handleDragStart);
   appEl.addEventListener("dragover", handleDragOver);
@@ -1668,8 +1677,12 @@ async function boot(): Promise<void> {
   appEl.addEventListener("dragend", () => { dragArchiveId = ""; dragJobId = ""; });
   // 中文/日文输入法组合期间不要重建 DOM，否则候选词会被打断。
   appEl.addEventListener("compositionstart", () => { composing = true; });
-  appEl.addEventListener("compositionend", () => {
+  appEl.addEventListener("compositionend", (event) => {
     composing = false;
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.dataset.field === "vault-query") {
+      store.set({ vaultQuery: target.value });
+    }
     if (renderDeferred) {
       renderDeferred = false;
       render();

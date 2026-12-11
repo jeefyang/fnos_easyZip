@@ -19,24 +19,26 @@ const (
 
 // Prefs 是每用户偏好文档。JSON 字段名是 SPEC §9.2 的公开接口契约，不要改名。
 type Prefs struct {
-	SmartExtract bool   `json:"smartExtract"`
-	DeleteAfter  bool   `json:"deleteAfter"`
-	TryVault     bool   `json:"tryVault"`
-	Theme        string `json:"theme"`
-	DefaultDir   string `json:"defaultDir"`
-	Encoding     string `json:"encoding"`
+	SmartExtract       bool     `json:"smartExtract"`
+	DeleteAfter        bool     `json:"deleteAfter"`
+	TryVault           bool     `json:"tryVault"`
+	TryVaultCategories []string `json:"tryVaultCategories"`
+	Theme              string   `json:"theme"`
+	DefaultDir         string   `json:"defaultDir"`
+	Encoding           string   `json:"encoding"`
 }
 
 // DefaultPrefs 返回没有偏好文件、以及旧文件缺字段时使用的默认值。
 // smartExtract 与 tryVault 默认开启，deleteAfter 默认关闭（SPEC §6、§9.2）。
 func DefaultPrefs() Prefs {
 	return Prefs{
-		SmartExtract: true,
-		DeleteAfter:  false,
-		TryVault:     true,
-		Theme:        ThemeLight,
-		DefaultDir:   "",
-		Encoding:     EncodingAuto,
+		SmartExtract:       true,
+		DeleteAfter:        false,
+		TryVault:           true,
+		TryVaultCategories: []string{},
+		Theme:              ThemeLight,
+		DefaultDir:         "",
+		Encoding:           EncodingAuto,
 	}
 }
 
@@ -132,5 +134,8 @@ func (p *Prefs) normalize() {
 	}
 	if p.Encoding == "" {
 		p.Encoding = EncodingAuto
+	}
+	if p.TryVaultCategories == nil {
+		p.TryVaultCategories = []string{}
 	}
 }

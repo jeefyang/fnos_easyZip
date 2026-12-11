@@ -2,7 +2,7 @@ import type { AppState, FsEntry, PickerPurpose } from "../types";
 import { ENCODINGS } from "../types";
 import { encodingLabel, esc, fmtBytes, icon } from "../ui";
 
-const archivePattern = /\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|br|001|z\d{2}|r\d{2}|part\d+\.(rar|7z|zip))$/i;
+const archivePattern = /\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|br|001|gpg|pgp|asc|z\d{2}|r\d{2}|part\d+\.(rar|7z|zip))$/i;
 
 function isArchiveFile(name: string): boolean {
   return archivePattern.test(name);
