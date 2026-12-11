@@ -1,5 +1,5 @@
 appname               = easyzip
-version               = 0.3.0
+version               = 0.4.0
 display_name          = 智能解压
 desc                  = <div><strong>智能解压</strong><br/>飞牛原生压缩 / 解压工具：<br/>• 批量入队，自动识别分卷<br/>• 密码库与自动试库<br/>• 中文、日文、繁体文件名乱码修复<br/>• 智能解压与解压后自动删源</div>
 platform              = x86
