@@ -29,7 +29,7 @@ function categoryOptions(s: AppState, selected: string): string {
 function toolbar(s: AppState): string {
   return '<section class="card vault-toolbar">' +
     '<label class="vault-search">' + icon("search") +
-    '<input type="search" data-field="vault-query" value="' + esc(s.vaultQuery) + '" placeholder="搜索密码、分类或备注" autocomplete="off">' +
+    '<input type="search" data-field="vault-query" aria-label="搜索密码库" value="' + esc(s.vaultQuery) + '" placeholder="搜索密码、分类或备注" autocomplete="off">' +
     "</label>" +
     '<div class="vault-tools">' +
     '<label class="btn small ghost" for="vault-import">' + icon("upload") + "导入</label>" +

@@ -228,7 +228,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     ENCODINGS.map((value) => '<option value="' + value + '"' + (encoding === value ? " selected" : "") + ">" +
       esc(encodingLabel(value)) + "</option>").join("");
   const destInput = s.extract.destMode === "custom"
-    ? '<input class="path-input" type="text" data-field="dest" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">' +
+    ? '<input class="path-input" type="text" data-field="dest" aria-label="解压目录" value="' + esc(s.extract.dest) + '" placeholder="/vol1/下载">' +
       '<button class="btn small" data-action="pick-dest" data-target="extract">选择…</button>'
     : '<span class="hint">单根包自动落到包旁，非单根落到 &lt;包名&gt;/</span>';
   const vaultGroups = new Map<string, typeof s.vault>();
@@ -278,7 +278,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     '<div class="opt-row"><div class="opt-copy"><b>同名冲突</b><small>不覆盖、不合并、不弹窗</small></div>' +
     '<span class="fixed-value">自动加序号 X (2)</span></div>' +
     '<div class="opt-row password-opt"><div class="opt-copy"><b>统一密码</b><small>可选；先试这个，失败再走密码库</small></div>' +
-    '<div class="password-field"><input type="password" data-field="password" value="' + esc(s.extract.password) +
+    '<div class="password-field"><input type="password" data-field="password" aria-label="统一密码" value="' + esc(s.extract.password) +
     '" placeholder="可选，先试这个密码" autocomplete="off">' + vaultPick +
     '<div class="vault-toggle">' + switchEl({ field: "try-vault", checked: s.extract.tryVault }) +
     "<span>密码库自动尝试</span></div>" + categoryPick +
@@ -288,7 +288,7 @@ function optionsCard(s: AppState, current: ArchiveItem | undefined): string {
     '<button class="link-btn" data-action="use-password">用此密码重读</button>' +
     '<button class="link-btn" data-action="open-vault">查看密码库</button></div></div></div>' +
     '<div class="opt-row"><div class="opt-copy"><b>文件名编码</b><small>中文乱码时手动指定</small></div>' +
-    '<select class="select small-select" data-field="encoding">' + encodingOptions + "</select></div>" +
+    '<select class="select small-select" data-field="encoding" aria-label="文件名编码">' + encodingOptions + "</select></div>" +
     '<div class="opt-row"><div class="opt-copy"><b>成功后删除源包</b><small>整组源文件一起删除</small></div>' +
     switchEl({ field: "delete", checked: deleteChecked, mixed: deleteMixed }) + "</div>" +
     "</div>" +

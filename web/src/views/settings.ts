@@ -27,7 +27,7 @@ function generalCard(s: AppState): string {
     '<select class="select narrow" data-field="concurrency"' + (s.context.isAdmin ? "" : " disabled") + ">" +
     concurrencyOptions + "</select></div>" +
     '<div class="settings-row"><div class="settings-copy"><b>默认解压位置</b><small>「指定目录」时的预填值</small></div>' +
-    '<input class="path-input" type="text" data-field="default-dir" value="' + esc(p.defaultDir) + '"></div>' +
+    '<input class="path-input" type="text" data-field="default-dir" aria-label="默认解压位置" value="' + esc(p.defaultDir) + '"></div>' +
     '<div class="settings-row"><div class="settings-copy"><b>默认开启智能解压</b><small>新入箱的包沿用这个默认值</small></div>' +
     switchEl({ field: "pref-smart", checked: p.smartExtract }) + "</div>" +
     '<div class="settings-row"><div class="settings-copy"><b>默认删除源包</b><small>新入箱的包沿用；提交前仍会确认</small></div>' +
