@@ -262,12 +262,12 @@ export interface JobPasswordResult {
 export async function submitJobPassword(
   id: string,
   password: string,
-  opts: { save?: boolean; name?: string } = {}
+  opts: { save?: boolean } = {}
 ): Promise<JobPasswordResult> {
   if (mockMode) return { job: mockJobPassword(id, password), saved: null, saveError: null };
   const data = await request<{ jobs?: Job[]; saved?: VaultEntry; saveError?: { message?: string } }>("/api/jobs/password", {
     method: "POST",
-    body: JSON.stringify({ jobIds: [id], password, save: opts.save ?? false, name: opts.name || "" })
+    body: JSON.stringify({ jobIds: [id], password, save: opts.save ?? false })
   });
   return {
     job: jobsOf(data)[0] ?? null,
@@ -364,16 +364,14 @@ export async function rememberEncoding(fingerprint: string, encoding: string): P
 }
 
 export async function addVaultEntry(
-  name: string,
   password: string,
   tags: string[] = [],
-  overwrite = false,
   note = ""
 ): Promise<VaultEntry> {
-  if (mockMode) return mockAddVault(name, password, tags, overwrite, note);
+  if (mockMode) return mockAddVault(password, tags, note);
   const data = await request<{ entry?: VaultEntry }>("/api/vault", {
     method: "POST",
-    body: JSON.stringify({ name, password, tags, note, overwrite })
+    body: JSON.stringify({ password, tags, note })
   });
   if (!data.entry) throw new Error("服务端没有返回条目");
   return normalizeVaultEntry(data.entry);
@@ -409,11 +407,10 @@ export async function loadVault(): Promise<VaultEntry[]> {
   return arrayOf<VaultEntry>(data, "entries").map(normalizeVaultEntry);
 }
 
-export async function importVault(file: File, overwrite: boolean): Promise<VaultImportResult> {
-  if (mockMode) return mockImportVault(await file.text(), file.name, overwrite);
+export async function importVault(file: File): Promise<VaultImportResult> {
+  if (mockMode) return mockImportVault(await file.text(), file.name);
   const form = new FormData();
   form.append("file", file);
-  form.append("overwrite", overwrite ? "1" : "0");
   return request<VaultImportResult>("/api/vault/import", { method: "POST", body: form }, 60000);
 }
 

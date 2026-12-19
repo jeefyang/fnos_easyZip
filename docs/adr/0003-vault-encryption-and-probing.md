@@ -13,7 +13,7 @@
 ## Decision
 
 1. **存储**：每用户一份 `users/<uid>/vault.json`（目录 0700、文件 0600、原子写、O_NOFOLLOW），AES-256-GCM，密钥 `users/<uid>/vault.key`（32 字节随机、0600）。不设主密码，不做解锁流程。威胁模型只到「同一 NAS 上的其他用户」，root 不设防（#14①③）。
-2. **条目**：{id, name, password, tags[], note, createdAt, lastUsedAt, source}；name 用户内唯一且 ≤64 字；上限 500 条；标签最多 20 个、不做层级；密码 ≤1024 字节，空串表示无密码（#14①㉗）。
+2. **条目**：{id, password, tags[], note, createdAt, lastUsedAt, source}；id 由服务端按时间戳加随机数生成并保证唯一；上限 500 条；标签最多 20 个、不做层级；密码 ≤1024 字节，空串表示无密码（#14①㉗）。
 3. **接口回明文**：`GET /api/vault` 返回明文 password。这是用户明确裁决，理由是可复制性优先于「防同行窥屏」；界面仍默认掩码，行尾眼睛按钮点开、可复制，不做二次验证（#14④）。
 4. **日志不脱敏**：日志与诊断包中可出现明文密码，这是 2026-12-08 的显式修订（#14⑤）。界面掩码与日志不脱敏并存，实现者不得「顺手」加脱敏而破坏排障。唯一需要二次确认的明文落盘是导出文件（写入前写明「文件含明文密码」）（#14⑥）。
 5. **试库顺序**：本包已绑定条目 → 本用户最近命中的条目（lastHitAt 倒序，最多 20）→ 库内顺序（#14⑨）。若用户在本批手动给过统一密码，它排在最前（#19③）。
@@ -35,11 +35,11 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | /api/vault | 条目数组，password 为明文 |
-| POST | /api/vault | 新增；name 冲突时询问覆盖 |
+| POST | /api/vault | 新增；同一分类内同一密码不重复入库，同一密码可在不同分类共存 |
 | DELETE | /api/vault/{id} | 删除条目 |
-| POST | /api/vault/import | JSON / CSV / TXT，≤10MB；同名同密码跳过，同名不同密码问覆盖 |
+| POST | /api/vault/import | JSON / CSV / TXT，≤10MB；库内已有或文件内重复的「密码 + 分类」跳过 |
 | GET | /api/vault/export | 含 tags 与 note 的 JSON，含明文密码，写入前二次确认 |
-| POST | /api/jobs/password | {jobIds[], password, save, name?}，批量补密码 |
+| POST | /api/jobs/password | {jobIds[], password, save}，批量补密码 |
 
 以上路径与字段来自 #14㉓㉔，本应用不额外发明路径。
 

@@ -125,9 +125,9 @@ func setup(t *testing.T) (*Service, *store.Store, *vault.Service, string, *fakeP
 	return New(st, v, fake), st, v, archive, fake
 }
 
-func mustEntry(t *testing.T, v *vault.Service, uid, name, password string) vault.Entry {
+func mustEntry(t *testing.T, v *vault.Service, uid, _ string, password string) vault.Entry {
 	t.Helper()
-	e, err := v.Create(uid, vault.Entry{Name: name, Password: password}, false)
+	e, err := v.Create(uid, vault.Entry{Password: password})
 	if err != nil {
 		t.Fatalf("vault.Create: %v", err)
 	}
@@ -368,13 +368,13 @@ func TestContextCancellation(t *testing.T) {
 func TestCategoryFilterLimitsCandidates(t *testing.T) {
 	svc, _, v, archive, fake := setup(t)
 	uid := "1103"
-	if _, err := v.Create(uid, vault.Entry{Name: "a", Password: "pw-a", Tags: []string{"常用"}}, false); err != nil {
+	if _, err := v.Create(uid, vault.Entry{Password: "pw-a", Tags: []string{"常用"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Create(uid, vault.Entry{Name: "b", Password: "pw-b", Tags: []string{"工作"}}, false); err != nil {
+	if _, err := v.Create(uid, vault.Entry{Password: "pw-b", Tags: []string{"工作"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Create(uid, vault.Entry{Name: "c", Password: "pw-c"}, false); err != nil {
+	if _, err := v.Create(uid, vault.Entry{Password: "pw-c"}); err != nil {
 		t.Fatal(err)
 	}
 

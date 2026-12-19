@@ -202,7 +202,6 @@ func (s *Server) handleJobsPassword(w http.ResponseWriter, r *http.Request) {
 		JobIDs   []string `json:"jobIds"`
 		Password string   `json:"password"`
 		Save     bool     `json:"save"`
-		Name     string   `json:"name"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "请求格式不正确", "检查 jobIds 与 password 字段")
@@ -215,14 +214,14 @@ func (s *Server) handleJobsPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	data := jobsPasswordData{Jobs: jobs}
 	if body.Save {
-		data.Saved, data.SaveError = s.saveJobPassword(id.UID, body.Name, body.Password, jobs)
+		data.Saved, data.SaveError = s.saveJobPassword(id.UID, body.Password)
 	}
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: data})
 }
 
-// saveJobPassword 把补密码用的明文写入当前用户的密码库。同名同密码视为
-// 已保存；同名不同密码不覆盖，返回可展示的 saveError。
-func (s *Server) saveJobPassword(uid int, name, password string, jobs []*job.Job) (*vault.Entry, *jobsPasswordSaveError) {
+// saveJobPassword 把补密码用的明文写入当前用户的密码库。同一分类（默认
+// default）已有该密码视为已保存，不重复创建。
+func (s *Server) saveJobPassword(uid int, password string) (*vault.Entry, *jobsPasswordSaveError) {
 	if s.Vault == nil {
 		return nil, &jobsPasswordSaveError{
 			Code:    string(apperr.CodeInternal),
@@ -230,16 +229,8 @@ func (s *Server) saveJobPassword(uid int, name, password string, jobs []*job.Job
 			Hint:    "反馈诊断信息",
 		}
 	}
-	name = strings.TrimSpace(name)
-	if name == "" && len(jobs) > 0 {
-		name = jobs[0].Name
-	}
-	if name == "" {
-		name = "已保存密码"
-	}
-	name = truncateRunes(name, vault.MaxNameRunes)
 	user := strconv.Itoa(uid)
-	entry, err := s.Vault.Create(user, vault.Entry{Name: name, Password: password}, false)
+	entry, err := s.Vault.Create(user, vault.Entry{Password: password})
 	if err == nil {
 		return &entry, nil
 	}
@@ -247,26 +238,8 @@ func (s *Server) saveJobPassword(uid int, name, password string, jobs []*job.Job
 		entries, listErr := s.Vault.List(user)
 		if listErr == nil {
 			for i := range entries {
-				if entries[i].Password == password {
+				if entries[i].Password == password && vault.CategoryOf(entries[i]) == "default" {
 					return &entries[i], nil
-				}
-			}
-		}
-	}
-	if errors.Is(err, vault.ErrNameExists) {
-		entries, listErr := s.Vault.List(user)
-		if listErr == nil {
-			for i := range entries {
-				if entries[i].Name != name {
-					continue
-				}
-				if entries[i].Password == password {
-					return &entries[i], nil
-				}
-				return nil, &jobsPasswordSaveError{
-					Code:    string(apperr.CodeInvalidRequest),
-					Message: "密码库已有同名条目",
-					Hint:    "换一个名称，或先在密码库中修改该条目",
 				}
 			}
 		}
@@ -283,14 +256,6 @@ func (s *Server) saveJobPassword(uid int, name, password string, jobs []*job.Job
 		Message: message,
 		Hint:    "可稍后在密码库中手动添加",
 	}
-}
-
-func truncateRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max])
 }
 
 func (s *Server) handleAdminConcurrency(w http.ResponseWriter, r *http.Request) {

@@ -14,7 +14,7 @@ export const vaultTemplates: Record<VaultTemplateFormat, VaultTemplateInfo> = {
     label: "JSON",
     fileName: "easyzip-vault-template.json",
     mime: "application/json",
-    description: "支持一维密码数组、{ category, list } 分组对象，或带 name / password / category / tags / note 的条目数组。",
+    description: "支持一维密码数组、{ category, list } 分组对象，或带 password / category / tags / note 的条目数组。",
     examples: [
       '["密码一", "密码二"]',
       '{"category": "常用", "list": ["密码一", "密码二"]}'
@@ -28,7 +28,7 @@ export const vaultTemplates: Record<VaultTemplateFormat, VaultTemplateInfo> = {
     label: "CSV",
     fileName: "easyzip-vault-template.csv",
     mime: "text/csv",
-    description: "表头至少包含 password，可选 category、note、name、tags（多个标签用 | 或 ; 分隔）。",
+    description: "表头至少包含 password，可选 category、note、tags（多个标签用 | 或 ; 分隔）。",
     examples: ["password,category,note"],
     content: "password,category,note\n解压密码示例一,常用,家里 NAS 备份\n解压密码示例二,工作,\n"
   },

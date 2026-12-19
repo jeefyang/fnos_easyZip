@@ -64,7 +64,7 @@ func TestVaultHTTPCRUD(t *testing.T) {
 		t.Fatalf("empty entries = %+v err=%v", entries, err)
 	}
 
-	body := bytes.NewBufferString(`{"name":"NAS","password":"pw","tags":["home"],"note":"n"}`)
+	body := bytes.NewBufferString(`{"password":"pw","tags":["home"],"note":"n"}`)
 	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", body, "application/json"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body.String())
@@ -79,24 +79,30 @@ func TestVaultHTTPCRUD(t *testing.T) {
 		t.Fatalf("created = %+v", created.Entry)
 	}
 
-	dup := bytes.NewBufferString(`{"name":"NAS","password":"other"}`)
+	dup := bytes.NewBufferString(`{"password":"pw","tags":["home"]}`)
 	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", dup, "application/json"))
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("duplicate = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("duplicate password in same category = %d %s", rec.Code, rec.Body.String())
 	}
 	if resp := decodeVault(t, rec); resp.Error == nil || resp.Error.Code != "INVALID_REQUEST" {
 		t.Fatalf("duplicate error = %+v", resp.Error)
 	}
 
-	over := bytes.NewBufferString(`{"name":"NAS","password":"other","overwrite":true}`)
-	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", over, "application/json"))
+	sameOtherCat := bytes.NewBufferString(`{"password":"pw","tags":["work"]}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", sameOtherCat, "application/json"))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("overwrite = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("same password other category = %d %s", rec.Code, rec.Body.String())
+	}
+
+	other := bytes.NewBufferString(`{"password":"other"}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "1000", other, "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second entry = %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "1000", nil, ""))
-	if err := json.Unmarshal(decodeVault(t, rec).Data, &entries); err != nil || len(entries) != 1 || entries[0].Password != "other" {
-		t.Fatalf("entries after overwrite = %+v err=%v", entries, err)
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &entries); err != nil || len(entries) != 3 || entries[0].Password != "pw" || entries[1].Password != "pw" || entries[2].Password != "other" {
+		t.Fatalf("entries = %+v err=%v", entries, err)
 	}
 
 	rec = serveT3(s, vaultRequest(http.MethodDelete, "/api/vault/"+created.Entry.ID, "1000", nil, ""))
@@ -230,7 +236,7 @@ func TestVaultHTTPBatchCategoryAndDelete(t *testing.T) {
 
 func TestVaultHTTPValidation(t *testing.T) {
 	s := newVaultServer(t)
-	body := bytes.NewBufferString(`{"name":""}`)
+	body := bytes.NewBufferString(`{}`)
 	rec := serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "2200", body, "application/json"))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("empty password = %d %s", rec.Code, rec.Body.String())
@@ -239,10 +245,10 @@ func TestVaultHTTPValidation(t *testing.T) {
 		t.Fatalf("validation error = %+v", resp.Error)
 	}
 
-	body = bytes.NewBufferString(`{"name":"","password":"only-password"}`)
+	body = bytes.NewBufferString(`{"password":"only-password"}`)
 	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault", "2200", body, "application/json"))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("empty name = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("password only = %d %s", rec.Code, rec.Body.String())
 	}
 	created := decodeVault(t, rec)
 	var payload struct {
@@ -251,8 +257,8 @@ func TestVaultHTTPValidation(t *testing.T) {
 	if err := json.Unmarshal(created.Data, &payload); err != nil {
 		t.Fatalf("decode created: %v body=%s", err, rec.Body.String())
 	}
-	if payload.Entry.Name != "密码" || payload.Entry.Password != "only-password" {
-		t.Fatalf("auto-named entry = %+v", payload.Entry)
+	if payload.Entry.Password != "only-password" || payload.Entry.ID == "" {
+		t.Fatalf("created entry = %+v", payload.Entry)
 	}
 
 	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault/export", "2200", nil, ""))

@@ -23,7 +23,7 @@ func TestIntegrationProbeEncryptedFixtures(t *testing.T) {
 		t.Fatalf("store.New: %v", err)
 	}
 	v := vault.New(st)
-	if _, err := v.Create("1000", vault.Entry{Name: "fixture", Password: "password"}, false); err != nil {
+	if _, err := v.Create("1000", vault.Entry{Password: "password"}); err != nil {
 		t.Fatalf("vault.Create: %v", err)
 	}
 	manager := engine.NewManager(engine.Paths{SevenZip: seven}, 60*time.Second)

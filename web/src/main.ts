@@ -656,13 +656,13 @@ async function confirmPicker(): Promise<void> {
   if (added !== null) closePicker();
 }
 
-// 用户输入过的密码默认记住：库里已有同一密码时不重复新增。
+// 用户输入过的密码默认记住：默认分类里已有同一密码时不重复新增。
 async function rememberPassword(_name: string, password: string, silent = false): Promise<boolean> {
   if (!password) return false;
   const current = store.get();
-  if (current.vault.some((entry) => entry.password === password)) return false;
+  if (current.vault.some((entry) => entry.password === password && (entry.tags[0] || "default") === "default")) return false;
   try {
-    const entry = await addVaultEntry("", password);
+    const entry = await addVaultEntry(password);
     store.set({ vault: [...store.get().vault, entry] });
     if (!silent) showToast("密码已存入密码库");
     return true;
@@ -1071,24 +1071,10 @@ async function applyImportedCategory(raw: string): Promise<void> {
 
 async function handleVaultImport(file: File): Promise<void> {
   try {
-    const first = await importVault(file, false);
-    let result = first;
-    if (first.conflicts && first.conflicts.length) {
-      if (window.confirm("有 " + first.conflicts.length + " 个同名条目密码不同，覆盖？")) {
-        const retried = await importVault(file, true);
-        const importedIds = [...new Set([...(first.importedIds || []), ...(retried.importedIds || [])])];
-        result = {
-          ...retried,
-          imported: first.imported + retried.imported,
-          skipped: Math.max(0, retried.skipped - first.imported),
-          importedIds,
-          needsCategory: Boolean((first.needsCategory || retried.needsCategory) && importedIds.length)
-        };
-      }
-    }
+    const result = await importVault(file);
     const vault = await loadVault();
     store.set({ vault, vaultTemplatesOpen: false });
-    showToast("导入完成：新增 " + result.imported + "，覆盖 " + result.overwritten +
+    showToast("导入完成：新增 " + result.imported +
       "，跳过 " + result.skipped + (result.invalid?.length ? "，无效 " + result.invalid.length : ""));
     const ids = result.importedIds || [];
     if (result.needsCategory && ids.length) {
@@ -1560,7 +1546,11 @@ function handleChange(event: Event): void {
       });
       showToast("已将 " + updated + " 条移到分类：" + category);
       await refreshVault();
-    }).catch((error) => showToast("修改分类失败：" + errorText(error)));
+    }).catch(async (error) => {
+      showToast("修改分类失败：" + errorText(error));
+      await refreshVault();
+      store.set({});
+    });
     return;
   }
   if (action === "vault-category") {
@@ -1577,7 +1567,11 @@ function handleChange(event: Event): void {
       });
       showToast(category ? "已移到分类：" + category : "已移到分类：default");
       await refreshVault();
-    }).catch((error) => showToast("修改分类失败：" + errorText(error)));
+    }).catch(async (error) => {
+      showToast("修改分类失败：" + errorText(error));
+      await refreshVault();
+      store.set({});
+    });
     return;
   }
   if (input.id === "vault-import") {
@@ -1770,8 +1764,7 @@ function handleSubmit(event: Event): void {
       showToast("请输入密码");
       return;
     }
-    const job = store.get().jobs.find((item) => item.id === id);
-    void submitJobPassword(id, password, { save, name: job?.name || "" }).then((result) => {
+    void submitJobPassword(id, password, { save }).then((result) => {
       if (!result.job) {
         showToast("任务正在试库或状态已变化，密码暂未生效，请稍后重试");
         return;
@@ -1810,15 +1803,15 @@ function handleSubmit(event: Event): void {
       showToast("请输入密码");
       return;
     }
+    const tags = [category || "default"];
     const s = store.get();
-    const existing = s.vault.find((entry) => entry.password === password);
+    const existing = s.vault.find((entry) =>
+      entry.password === password && (entry.tags[0] || "default") === tags[0]);
     if (existing) {
-      const where = "分类「" + (existing.tags[0] || "default") + "」";
-      showToast("这个密码已在密码库中（" + where + "），无需重复添加");
+      showToast("这个密码已在分类「" + tags[0] + "」中，无需重复添加");
       return;
     }
-    const tags = [category || "default"];
-    void addVaultEntry("", password, tags, false, note).then((entry) => {
+    void addVaultEntry(password, tags, note).then((entry) => {
       form.reset();
       const current = store.get();
       store.set({ vault: [...current.vault, entry] });

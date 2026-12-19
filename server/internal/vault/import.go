@@ -25,12 +25,6 @@ type Parsed struct {
 	Index int
 }
 
-// ImportConflict 是同名但密码不同的条目。未开启覆盖时保留原条目。
-type ImportConflict struct {
-	Name  string `json:"name"`
-	Index int    `json:"index"`
-}
-
 // InvalidItem 是字段不合法、被跳过的条目。
 type InvalidItem struct {
 	Index  int    `json:"index"`
@@ -39,14 +33,12 @@ type InvalidItem struct {
 
 // ImportResult 是导入结果。
 type ImportResult struct {
-	Total         int              `json:"total"`
-	Imported      int              `json:"imported"`
-	Overwritten   int              `json:"overwritten"`
-	Skipped       int              `json:"skipped"`
-	ImportedIDs   []string         `json:"importedIds,omitempty"`
-	NeedsCategory bool             `json:"needsCategory,omitempty"`
-	Conflicts     []ImportConflict `json:"conflicts,omitempty"`
-	Invalid       []InvalidItem    `json:"invalid,omitempty"`
+	Total         int           `json:"total"`
+	Imported      int           `json:"imported"`
+	Skipped       int           `json:"skipped"`
+	ImportedIDs   []string      `json:"importedIds,omitempty"`
+	NeedsCategory bool          `json:"needsCategory,omitempty"`
+	Invalid       []InvalidItem `json:"invalid,omitempty"`
 }
 
 // Export 是导出文件形状。
@@ -91,10 +83,10 @@ func Parse(data []byte, format string) ([]Parsed, error) {
 	}
 }
 
-// Import 解析并合并导入内容。密码全局唯一：库内已存在的密码跳过；
-// 同名不同密码在 overwrite 为真时覆盖，否则记入 Conflicts。未命名的
-// 条目由服务端自动命名，未填分类的条目保存为 default。
-func (s *Service) Import(uid string, data []byte, format string, overwrite bool) (ImportResult, error) {
+// Import 解析并合并导入内容。同一分类内密码唯一：库内已存在或本文件内
+// 重复的密码加分类跳过；同一密码的不同分类可以共存。条目由服务端生成
+// 唯一 id，未填分类的条目保存为 default。
+func (s *Service) Import(uid string, data []byte, format string) (ImportResult, error) {
 	if len(data) > MaxImportBytes {
 		return ImportResult{}, &ParseError{Message: "导入文件超过 10MB"}
 	}
@@ -141,50 +133,16 @@ func (s *Service) Import(uid string, data []byte, format string, overwrite bool)
 		if err != nil {
 			return nil, err
 		}
-		byName := make(map[string]int, len(entries))
-		byPassword := make(map[string]int, len(entries))
+		seen := make(map[entryKey]bool, len(entries))
 		for i := range entries {
-			byName[entries[i].Name] = i
-			if _, exists := byPassword[entries[i].Password]; !exists {
-				byPassword[entries[i].Password] = i
-			}
+			seen[keyOf(entries[i])] = true
 		}
 		now := nowUTC()
 		changed := false
 		for _, p := range valid {
 			e := p.Entry
-			name := strings.TrimSpace(e.Name)
-			if name != "" {
-				if i, ok := byName[name]; ok {
-					existing := entries[i]
-					if existing.Password == e.Password {
-						res.Skipped++
-						continue
-					}
-					if other, exists := byPassword[e.Password]; exists && other != i {
-						res.Skipped++
-						continue
-					}
-					if !overwrite {
-						res.Skipped++
-						res.Conflicts = append(res.Conflicts, ImportConflict{Name: name, Index: p.Index})
-						continue
-					}
-					oldPassword := entries[i].Password
-					entries[i].Password = e.Password
-					entries[i].Tags = cloneTags(e.Tags)
-					entries[i].Note = e.Note
-					entries[i].UpdatedAt = now
-					if idx, ok := byPassword[oldPassword]; ok && idx == i {
-						delete(byPassword, oldPassword)
-					}
-					byPassword[e.Password] = i
-					res.Overwritten++
-					changed = true
-					continue
-				}
-			}
-			if _, exists := byPassword[e.Password]; exists {
+			key := keyOf(e)
+			if seen[key] {
 				res.Skipped++
 				continue
 			}
@@ -195,9 +153,6 @@ func (s *Service) Import(uid string, data []byte, format string, overwrite bool)
 			if err != nil {
 				return nil, err
 			}
-			if name == "" {
-				e.Name = autoName(entries)
-			}
 			e.ID = id
 			e.CreatedAt = now
 			e.UpdatedAt = now
@@ -205,9 +160,7 @@ func (s *Service) Import(uid string, data []byte, format string, overwrite bool)
 			e.UseCount = 0
 			e.Source = SourceImport
 			entries = append(entries, e)
-			i := len(entries) - 1
-			byName[e.Name] = i
-			byPassword[e.Password] = i
+			seen[key] = true
 			res.Imported++
 			res.ImportedIDs = append(res.ImportedIDs, id)
 			changed = true
@@ -234,7 +187,6 @@ func (s *Service) Export(uid string) (Export, error) {
 }
 
 type jsonItem struct {
-	Name     string             `json:"name"`
 	Password string             `json:"password"`
 	Tags     []string           `json:"tags"`
 	Category string             `json:"category"`
@@ -346,7 +298,6 @@ func appendJSONItem(raw json.RawMessage, inheritedTags []string, out *[]Parsed) 
 		}
 	}
 	*out = append(*out, Parsed{Entry: Entry{
-		Name:     item.Name,
 		Password: item.Password,
 		Tags:     tags,
 		Note:     item.Note,
@@ -373,7 +324,6 @@ func parseCSV(data []byte) ([]Parsed, error) {
 	if !ok {
 		return nil, &ParseError{Message: "CSV 缺少 password 列"}
 	}
-	nameCol, hasName := cols["name"]
 	categoryCol, hasCategory := cols["category"]
 	tagsCol, hasTags := cols["tags"]
 	noteCol, hasNote := cols["note"]
@@ -410,7 +360,6 @@ func parseCSV(data []byte) ([]Parsed, error) {
 			tags = splitTags(get(tagsCol, hasTags))
 		}
 		out = append(out, Parsed{Index: line, Entry: Entry{
-			Name:     get(nameCol, hasName),
 			Password: get(passwordCol, true),
 			Tags:     tags,
 			Note:     get(noteCol, hasNote),

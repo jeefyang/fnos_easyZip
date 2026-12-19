@@ -25,11 +25,11 @@ func newService(t *testing.T) (*Service, *store.Store, string) {
 	return New(st), st, root
 }
 
-func mustCreate(t *testing.T, s *Service, uid, name, password string) Entry {
+func mustCreate(t *testing.T, s *Service, uid, password string) Entry {
 	t.Helper()
-	e, err := s.Create(uid, Entry{Name: name, Password: password}, false)
+	e, err := s.Create(uid, Entry{Password: password})
 	if err != nil {
-		t.Fatalf("Create(%q): %v", name, err)
+		t.Fatalf("Create(%q): %v", password, err)
 	}
 	return e
 }
@@ -45,7 +45,7 @@ func manyTags(n int) []string {
 func TestCreateEncryptsAtRest(t *testing.T) {
 	s, st, root := newService(t)
 	uid := "1000"
-	e := mustCreate(t, s, uid, "NAS", "s3cret")
+	e := mustCreate(t, s, uid, "s3cret")
 
 	blob, found, err := st.Read(uid, store.FileVault)
 	if err != nil || !found {
@@ -69,6 +69,9 @@ func TestCreateEncryptsAtRest(t *testing.T) {
 	if entries[0].CreatedAt == "" || entries[0].Source != SourceManual {
 		t.Fatalf("entry metadata = %+v", entries[0])
 	}
+	if !strings.Contains(e.ID, "-") {
+		t.Fatalf("id = %q, want timestamp-random", e.ID)
+	}
 
 	if runtime.GOOS != "windows" {
 		dir := filepath.Join(root, "users", uid)
@@ -88,34 +91,27 @@ func requireMode(t *testing.T, path string, want os.FileMode) {
 	}
 }
 
-func TestNameConflictAndOverwrite(t *testing.T) {
+func TestCreateAssignsUniqueIDsAndDefaults(t *testing.T) {
 	s, _, _ := newService(t)
 	uid := "1001"
-	first := mustCreate(t, s, uid, "NAS", "one")
-
-	if _, err := s.Create(uid, Entry{Name: "NAS", Password: "two"}, false); !errors.Is(err, ErrNameExists) {
-		t.Fatalf("duplicate error = %v, want ErrNameExists", err)
+	first := mustCreate(t, s, uid, "one")
+	second := mustCreate(t, s, uid, "two")
+	if first.ID == "" || second.ID == "" || first.ID == second.ID {
+		t.Fatalf("ids = %q, %q", first.ID, second.ID)
 	}
-	updated, err := s.Create(uid, Entry{Name: " NAS ", Password: "two", Tags: []string{" a ", "a", ""}, Note: "n"}, true)
-	if err != nil {
-		t.Fatalf("overwrite: %v", err)
-	}
-	if updated.ID != first.ID || updated.CreatedAt != first.CreatedAt {
-		t.Fatalf("overwrite changed identity: %+v vs %+v", updated, first)
-	}
-	if updated.Password != "two" || updated.Note != "n" || len(updated.Tags) != 1 || updated.Tags[0] != "a" {
-		t.Fatalf("overwritten entry = %+v", updated)
+	if len(first.Tags) != 1 || first.Tags[0] != "default" {
+		t.Fatalf("default tags = %+v", first.Tags)
 	}
 	entries, err := s.List(uid)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("List after overwrite: %+v err=%v", entries, err)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("List = %+v err=%v", entries, err)
 	}
 }
 
 func TestTouchDeleteAndGet(t *testing.T) {
 	s, _, _ := newService(t)
 	uid := "1002"
-	e := mustCreate(t, s, uid, "NAS", "pw")
+	e := mustCreate(t, s, uid, "pw")
 
 	at := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	if err := s.Touch(uid, e.ID, at); err != nil {
@@ -169,13 +165,12 @@ func TestEntryValidation(t *testing.T) {
 	uid := "1003"
 
 	cases := []Entry{
-		{Name: "  "},
-		{Name: strings.Repeat("名", MaxNameRunes+1)},
-		{Name: "ok", Password: strings.Repeat("x", MaxPasswordBytes+1)},
-		{Name: "ok", Tags: manyTags(MaxTags + 1)},
+		{Password: strings.Repeat("x", MaxPasswordBytes+1)},
+		{Password: "ok", Tags: manyTags(MaxTags + 1)},
+		{Password: "ok", Tags: []string{strings.Repeat("标", MaxTagRunes+1)}},
 	}
 	for _, in := range cases {
-		if _, err := s.Create(uid, in, false); err == nil {
+		if _, err := s.Create(uid, in); err == nil {
 			t.Fatalf("Create(%+v) should fail validation", in)
 		} else {
 			var ve *ValidationError
@@ -186,18 +181,73 @@ func TestEntryValidation(t *testing.T) {
 	}
 }
 
-func TestOverwritePreservesSource(t *testing.T) {
+func TestDeleteMany(t *testing.T) {
 	s, _, _ := newService(t)
-	uid := "1009"
-	if _, err := s.Import(uid, []byte(`[{"name":"a","password":"1"}]`), "json", false); err != nil {
-		t.Fatalf("Import: %v", err)
+	uid := "2003"
+	a := mustCreate(t, s, uid, "pw-a")
+	b := mustCreate(t, s, uid, "pw-b")
+	c := mustCreate(t, s, uid, "pw-c")
+
+	deleted, err := s.DeleteMany(uid, []string{a.ID, c.ID, a.ID, "missing"})
+	if err != nil || deleted != 2 {
+		t.Fatalf("DeleteMany = %d err=%v, want 2", deleted, err)
 	}
-	updated, err := s.Create(uid, Entry{Name: "a", Password: "2"}, true)
-	if err != nil {
-		t.Fatalf("Create overwrite: %v", err)
+	entries, err := s.List(uid)
+	if err != nil || len(entries) != 1 || entries[0].ID != b.ID {
+		t.Fatalf("entries after DeleteMany = %+v err=%v", entries, err)
 	}
-	if updated.Source != SourceImport {
-		t.Fatalf("overwrite changed source to %q, want %q", updated.Source, SourceImport)
+	if deleted, err := s.DeleteMany(uid, []string{"missing"}); err != nil || deleted != 0 {
+		t.Fatalf("DeleteMany unknown = %d err=%v", deleted, err)
+	}
+}
+
+func TestSetCategory(t *testing.T) {
+	s, _, _ := newService(t)
+	uid := "2004"
+	a := mustCreate(t, s, uid, "pw-a")
+	b := mustCreate(t, s, uid, "pw-b")
+	updated, err := s.SetCategory(uid, []string{a.ID, b.ID, "missing"}, "工作")
+	if err != nil || updated != 2 {
+		t.Fatalf("SetCategory = %d err=%v, want 2", updated, err)
+	}
+	entries, err := s.List(uid)
+	if err != nil || entries[0].Tags[0] != "工作" || entries[1].Tags[0] != "工作" {
+		t.Fatalf("entries after SetCategory = %+v err=%v", entries, err)
+	}
+}
+
+func TestSamePasswordAllowedAcrossCategories(t *testing.T) {
+	s, _, _ := newService(t)
+	uid := "1103"
+	mustCreate(t, s, uid, "same-password")
+	if _, err := s.Create(uid, Entry{Password: "same-password"}); !errors.Is(err, ErrPasswordExists) {
+		t.Fatalf("duplicate password in default = %v, want ErrPasswordExists", err)
+	}
+	if _, err := s.Create(uid, Entry{Password: "same-password", Tags: []string{"工作"}}); err != nil {
+		t.Fatalf("same password in another category: %v", err)
+	}
+	if _, err := s.Create(uid, Entry{Password: "same-password", Tags: []string{"工作"}}); !errors.Is(err, ErrPasswordExists) {
+		t.Fatalf("duplicate password in same category = %v, want ErrPasswordExists", err)
+	}
+	entries, err := s.List(uid)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %+v err=%v, want 2", entries, err)
+	}
+}
+
+func TestSetCategoryRejectsDuplicatePasswordInTarget(t *testing.T) {
+	s, _, _ := newService(t)
+	uid := "1104"
+	first := mustCreate(t, s, uid, "dup")
+	if _, err := s.Create(uid, Entry{Password: "dup", Tags: []string{"工作"}}); err != nil {
+		t.Fatalf("create in work: %v", err)
+	}
+	if _, err := s.SetCategory(uid, []string{first.ID}, "工作"); !errors.Is(err, ErrPasswordExists) {
+		t.Fatalf("SetCategory conflict = %v, want ErrPasswordExists", err)
+	}
+	entries, err := s.List(uid)
+	if err != nil || entries[0].Tags[0] != "default" {
+		t.Fatalf("conflicting move must not change entries: %+v err=%v", entries, err)
 	}
 }
 
@@ -205,9 +255,9 @@ func TestEntryLimit(t *testing.T) {
 	s, _, _ := newService(t)
 	uid := "1004"
 	for i := 0; i < MaxEntries; i++ {
-		mustCreate(t, s, uid, "name-"+strconv.Itoa(i), "pw-"+strconv.Itoa(i))
+		mustCreate(t, s, uid, "pw-"+strconv.Itoa(i))
 	}
-	if _, err := s.Create(uid, Entry{Name: "one-too-many", Password: "pw-final"}, false); !errors.Is(err, ErrTooManyEntries) {
+	if _, err := s.Create(uid, Entry{Password: "pw-final"}); !errors.Is(err, ErrTooManyEntries) {
 		t.Fatalf("entry 501 error = %v, want ErrTooManyEntries", err)
 	}
 }
@@ -215,7 +265,7 @@ func TestEntryLimit(t *testing.T) {
 func TestMissingOrWrongKeyFailsClosed(t *testing.T) {
 	s, st, root := newService(t)
 	uid := "1005"
-	mustCreate(t, s, uid, "NAS", "pw")
+	mustCreate(t, s, uid, "pw")
 
 	dir := filepath.Join(root, "users", uid)
 	if err := os.Remove(filepath.Join(dir, string(store.FileVaultKey))); err != nil {
@@ -224,7 +274,7 @@ func TestMissingOrWrongKeyFailsClosed(t *testing.T) {
 	if _, err := s.List(uid); !errors.Is(err, ErrMissingKey) {
 		t.Fatalf("List without key = %v, want ErrMissingKey", err)
 	}
-	if _, err := s.Create(uid, Entry{Name: "other", Password: "pw"}, false); !errors.Is(err, ErrMissingKey) {
+	if _, err := s.Create(uid, Entry{Password: "other"}); !errors.Is(err, ErrMissingKey) {
 		t.Fatalf("Create without key = %v, want ErrMissingKey", err)
 	}
 
@@ -239,7 +289,7 @@ func TestMissingOrWrongKeyFailsClosed(t *testing.T) {
 func TestCorruptVaultFailsClosed(t *testing.T) {
 	s, st, _ := newService(t)
 	uid := "1006"
-	mustCreate(t, s, uid, "NAS", "pw")
+	mustCreate(t, s, uid, "pw")
 
 	if err := st.Write(uid, store.FileVault, []byte("{ not json")); err != nil {
 		t.Fatalf("write corrupt vault: %v", err)
@@ -266,7 +316,7 @@ func TestConcurrentCreate(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := s.Create(uid, Entry{Name: "name-" + strconv.Itoa(i), Password: "pw-" + strconv.Itoa(i)}, false); err != nil {
+			if _, err := s.Create(uid, Entry{Password: "pw-" + strconv.Itoa(i)}); err != nil {
 				errs <- err
 			}
 		}(i)
@@ -280,12 +330,19 @@ func TestConcurrentCreate(t *testing.T) {
 	if err != nil || len(entries) != 10 {
 		t.Fatalf("entries = %d err=%v, want 10", len(entries), err)
 	}
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if e.ID == "" || seen[e.ID] {
+			t.Fatalf("duplicate or empty id: %+v", e)
+		}
+		seen[e.ID] = true
+	}
 }
 
 func TestExportShape(t *testing.T) {
 	s, _, _ := newService(t)
 	uid := "1008"
-	mustCreate(t, s, uid, "NAS", "pw")
+	mustCreate(t, s, uid, "pw")
 	exp, err := s.Export(uid)
 	if err != nil {
 		t.Fatalf("Export: %v", err)
@@ -300,36 +357,11 @@ func TestExportShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal export: %v", err)
 	}
+	if strings.Contains(string(blob), `"name"`) {
+		t.Fatalf("export must not contain name: %s", blob)
+	}
 	parsed, err := Parse(blob, "json")
 	if err != nil || len(parsed) != 1 || parsed[0].Entry.Password != "pw" || parsed[0].Entry.Tags[0] != "default" {
 		t.Fatalf("reparse export: %+v err=%v", parsed, err)
-	}
-}
-
-func TestDuplicatePasswordRejected(t *testing.T) {
-	s, _, _ := newService(t)
-	uid := "1101"
-	mustCreate(t, s, uid, "a", "same-password")
-	if _, err := s.Create(uid, Entry{Name: "b", Password: "same-password"}, false); !errors.Is(err, ErrPasswordExists) {
-		t.Fatalf("duplicate password = %v, want ErrPasswordExists", err)
-	}
-}
-
-func TestUnnamedEntriesGetSequentialNames(t *testing.T) {
-	s, _, _ := newService(t)
-	uid := "1102"
-	first, err := s.Create(uid, Entry{Password: "one"}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := s.Create(uid, Entry{Password: "two"}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Name != "密码" || second.Name != "密码 (2)" {
-		t.Fatalf("auto names = %q, %q", first.Name, second.Name)
-	}
-	if len(first.Tags) != 1 || first.Tags[0] != "default" {
-		t.Fatalf("default tags = %+v", first.Tags)
 	}
 }

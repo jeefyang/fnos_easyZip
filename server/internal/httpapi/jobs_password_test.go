@@ -131,7 +131,7 @@ func TestJobsPasswordEndpoint(t *testing.T) {
 		return serveT3(s, req)
 	}
 
-	rec := post(`{"jobIds":["` + id + `"],"password":"pw","save":true,"name":"测试条目"}`)
+	rec := post(`{"jobIds":["` + id + `"],"password":"pw","save":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -145,7 +145,7 @@ func TestJobsPasswordEndpoint(t *testing.T) {
 		t.Fatalf("state = %v, want queued", got)
 	}
 	saved, _ := data["saved"].(map[string]any)
-	if saved == nil || saved["name"] != "测试条目" || saved["password"] != "pw" {
+	if saved == nil || saved["password"] != "pw" || saved["id"] == "" {
 		t.Fatalf("saved = %+v", data["saved"])
 	}
 	if data["saveError"] != nil {
@@ -153,8 +153,8 @@ func TestJobsPasswordEndpoint(t *testing.T) {
 	}
 	waitJobState(t, m, uid, id, job.StateDone)
 
-	// 同名同密码视为已保存，不重复创建。
-	rec = post(`{"jobIds":["` + id + `"],"password":"pw","save":true,"name":"测试条目"}`)
+	// 同一密码再次保存视为已保存，不重复创建。
+	rec = post(`{"jobIds":["` + id + `"],"password":"pw","save":true}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("same entry status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -163,17 +163,22 @@ func TestJobsPasswordEndpoint(t *testing.T) {
 	if data["saveError"] != nil || data["saved"] == nil {
 		t.Fatalf("same entry data = %+v", data)
 	}
+	if again, _ := data["saved"].(map[string]any); again["id"] != saved["id"] {
+		t.Fatalf("duplicate save should return the same entry: %+v vs %+v", again, saved)
+	}
 
-	// 同名不同密码不覆盖；任务已经结束，jobs 为空但保存失败要可见。
-	rec = post(`{"jobIds":["` + id + `"],"password":"other","save":true,"name":"测试条目"}`)
+	// 相同任务名、不同密码现在按密码去重后新增条目。
+	rec = post(`{"jobIds":["` + id + `"],"password":"other","save":true}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("conflict status = %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("second password status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	env = decodeT3(t, rec)
 	data, _ = env.Data.(map[string]any)
-	saveErr, _ := data["saveError"].(map[string]any)
-	if saveErr == nil || saveErr["code"] != string(apperr.CodeInvalidRequest) {
-		t.Fatalf("saveError = %+v", data["saveError"])
+	if data["saveError"] != nil {
+		t.Fatalf("second password saveError = %+v", data["saveError"])
+	}
+	if second, _ := data["saved"].(map[string]any); second == nil || second["password"] != "other" || second["id"] == saved["id"] {
+		t.Fatalf("second saved = %+v", data["saved"])
 	}
 	if jobs, _ := data["jobs"].([]any); len(jobs) != 0 {
 		t.Fatalf("jobs = %+v, want empty for done job", jobs)

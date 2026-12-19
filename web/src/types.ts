@@ -134,7 +134,6 @@ export interface Job {
 
 export interface VaultEntry {
   id: string;
-  name: string;
   password: string;
   tags: string[];
   note: string;
@@ -145,11 +144,6 @@ export interface VaultEntry {
   source: string;
 }
 
-export interface VaultImportConflict {
-  name: string;
-  index: number;
-}
-
 export interface VaultImportInvalid {
   index: number;
   reason: string;
@@ -158,11 +152,9 @@ export interface VaultImportInvalid {
 export interface VaultImportResult {
   total: number;
   imported: number;
-  overwritten: number;
   skipped: number;
   importedIds?: string[];
   needsCategory?: boolean;
-  conflicts?: VaultImportConflict[];
   invalid?: VaultImportInvalid[];
 }
 

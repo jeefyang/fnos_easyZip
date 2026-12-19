@@ -37,7 +37,6 @@ type Prober interface {
 // Candidate 是一个待验证的密码候选。
 type Candidate struct {
 	ID       string `json:"id,omitempty"`
-	Name     string `json:"name,omitempty"`
 	Password string `json:"password"`
 	Source   string `json:"source"`
 }
@@ -195,7 +194,7 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 	}
 
 	if req.Explicit != "" {
-		add(Candidate{Password: req.Explicit, Source: SourceExplicit, Name: "统一密码"})
+		add(Candidate{Password: req.Explicit, Source: SourceExplicit})
 	}
 	if !req.Auto {
 		return out, nil
@@ -235,7 +234,7 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 	}
 	if binding, ok := meta.LookupPassword(fp); ok {
 		if e, ok := byID[binding.EntryID]; ok {
-			add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceBound})
+			add(Candidate{ID: e.ID, Password: e.Password, Source: SourceBound})
 		}
 	}
 
@@ -247,13 +246,13 @@ func (s *Service) candidates(req Request, fp string) ([]Candidate, error) {
 		if !inCategory(e) {
 			continue
 		}
-		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceRecent})
+		add(Candidate{ID: e.ID, Password: e.Password, Source: SourceRecent})
 	}
 	for _, e := range entries {
 		if !inCategory(e) {
 			continue
 		}
-		add(Candidate{ID: e.ID, Name: e.Name, Password: e.Password, Source: SourceVault})
+		add(Candidate{ID: e.ID, Password: e.Password, Source: SourceVault})
 	}
 	return out, nil
 }

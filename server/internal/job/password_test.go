@@ -89,7 +89,7 @@ func TestTryVaultHitDoesNotDoubleCountUsage(t *testing.T) {
 	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}
 	m := newTestManager(t, svc, allowChecker{}, 1)
 	m.SetPasswordTrier(&fakeTrier{fn: func(context.Context, password.Request) (password.Result, error) {
-		return password.Result{Hit: &password.Candidate{ID: "e1", Name: "a", Password: "hit-pw", Source: password.SourceVault}, Tried: 1}, nil
+		return password.Result{Hit: &password.Candidate{ID: "e1", Password: "hit-pw", Source: password.SourceVault}, Tried: 1}, nil
 	}})
 	usage := &fakeUsage{}
 	m.SetPasswordUsage(usage)
@@ -220,7 +220,7 @@ func TestTryVaultHitUsesPasswordForExtraction(t *testing.T) {
 			t.Errorf("explicit = %q, want empty", req.Explicit)
 		}
 		return password.Result{
-			Hit:   &password.Candidate{ID: "v1", Name: "条目", Password: "secret", Source: password.SourceVault},
+			Hit:   &password.Candidate{ID: "v1", Password: "secret", Source: password.SourceVault},
 			Tried: 2,
 		}, nil
 	}})
@@ -331,7 +331,7 @@ func TestProbeDoesNotOccupyExtractionSlot(t *testing.T) {
 			return password.Result{}, ctx.Err()
 		}
 		return password.Result{
-			Hit:   &password.Candidate{ID: "v1", Name: "条目", Password: "pw", Source: password.SourceVault},
+			Hit:   &password.Candidate{ID: "v1", Password: "pw", Source: password.SourceVault},
 			Tried: 1,
 		}, nil
 	}})
@@ -587,7 +587,7 @@ func TestVerifiedPasswordFailureDoesNotDoubleCount(t *testing.T) {
 	m := newTestManager(t, svc, allowChecker{}, 1)
 	m.SetPasswordTrier(&fakeTrier{fn: func(context.Context, password.Request) (password.Result, error) {
 		return password.Result{
-			Hit:   &password.Candidate{ID: "v1", Name: "条目", Password: "pw", Source: password.SourceVault},
+			Hit:   &password.Candidate{ID: "v1", Password: "pw", Source: password.SourceVault},
 			Tried: 2,
 		}, nil
 	}})

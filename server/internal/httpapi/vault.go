@@ -16,11 +16,9 @@ import (
 )
 
 type vaultCreateRequest struct {
-	Name      string   `json:"name"`
-	Password  string   `json:"password"`
-	Tags      []string `json:"tags"`
-	Note      string   `json:"note"`
-	Overwrite bool     `json:"overwrite"`
+	Password string   `json:"password"`
+	Tags     []string `json:"tags"`
+	Note     string   `json:"note"`
 }
 
 func (s *Server) vaultUID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -55,13 +53,11 @@ func (s *Server) handleVaultCreate(w http.ResponseWriter, r *http.Request) {
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "请求格式不正确", "检查条目字段后重试")
 		return
 	}
-	overwrite := req.Overwrite || parseBool(r.URL.Query().Get("overwrite"))
 	entry, err := s.Vault.Create(uid, vault.Entry{
-		Name:     req.Name,
 		Password: req.Password,
 		Tags:     req.Tags,
 		Note:     req.Note,
-	}, overwrite)
+	})
 	if err != nil {
 		s.failVault(w, err)
 		return
@@ -144,12 +140,12 @@ func (s *Server) handleVaultImport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, format, overwrite, err := readVaultImport(r)
+	data, format, err := readVaultImport(r)
 	if err != nil {
 		s.failVault(w, err)
 		return
 	}
-	res, err := s.Vault.Import(uid, data, format, overwrite)
+	res, err := s.Vault.Import(uid, data, format)
 	if err != nil {
 		s.failVault(w, err)
 		return
@@ -172,55 +168,45 @@ func (s *Server) handleVaultExport(w http.ResponseWriter, r *http.Request) {
 }
 
 // readVaultImport 同时接受 multipart（字段 file）与原始请求体。
-func readVaultImport(r *http.Request) ([]byte, string, bool, error) {
-	queryOverwrite := parseBool(r.URL.Query().Get("overwrite"))
+func readVaultImport(r *http.Request) ([]byte, string, error) {
 	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 
 	if ct == "multipart/form-data" {
 		if err := r.ParseMultipartForm(maxVaultImportBody); err != nil {
-			return nil, "", false, &vault.ParseError{Message: "上传内容解析失败：" + err.Error()}
+			return nil, "", &vault.ParseError{Message: "上传内容解析失败：" + err.Error()}
 		}
 		defer r.MultipartForm.RemoveAll()
 		file, header, err := r.FormFile("file")
 		if err != nil {
-			return nil, "", false, &vault.ParseError{Message: "缺少 file 字段"}
+			return nil, "", &vault.ParseError{Message: "缺少 file 字段"}
 		}
 		defer file.Close()
 		data, err := io.ReadAll(io.LimitReader(file, vault.MaxImportBytes+1))
 		if err != nil {
-			return nil, "", false, &vault.ParseError{Message: "读取上传文件失败：" + err.Error()}
+			return nil, "", &vault.ParseError{Message: "读取上传文件失败：" + err.Error()}
 		}
 		if len(data) > vault.MaxImportBytes {
-			return nil, "", false, &vault.ParseError{Message: "导入文件超过 10MB"}
+			return nil, "", &vault.ParseError{Message: "导入文件超过 10MB"}
 		}
 		format := strings.TrimSpace(r.FormValue("format"))
 		if format == "" {
 			format = vault.FormatFromName(header.Filename)
 		}
-		return data, format, queryOverwrite || parseBool(r.FormValue("overwrite")), nil
+		return data, format, nil
 	}
 
 	data, err := io.ReadAll(io.LimitReader(r.Body, vault.MaxImportBytes+1))
 	if err != nil {
-		return nil, "", false, &vault.ParseError{Message: "读取导入内容失败：" + err.Error()}
+		return nil, "", &vault.ParseError{Message: "读取导入内容失败：" + err.Error()}
 	}
 	if len(data) > vault.MaxImportBytes {
-		return nil, "", false, &vault.ParseError{Message: "导入文件超过 10MB"}
+		return nil, "", &vault.ParseError{Message: "导入文件超过 10MB"}
 	}
 	format := strings.TrimSpace(r.URL.Query().Get("format"))
 	if format == "" {
 		format = vault.NormalizeFormat(ct)
 	}
-	return data, format, queryOverwrite, nil
-}
-
-func parseBool(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "true", "yes", "on":
-		return true
-	default:
-		return false
-	}
+	return data, format, nil
 }
 
 func (s *Server) failVault(w http.ResponseWriter, err error) {
@@ -228,10 +214,8 @@ func (s *Server) failVault(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &ie):
 		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), ie.Message, "修改或检查文件后重试")
-	case errors.Is(err, vault.ErrNameExists):
-		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "同名条目已存在", "确认覆盖后重试")
 	case errors.Is(err, vault.ErrPasswordExists):
-		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "该密码已在密码库中", "直接使用已有条目，无需重复添加")
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "该密码已在该分类中", "换一个分类，或直接使用已有条目")
 	case errors.Is(err, vault.ErrNotFound):
 		Fail(w, http.StatusNotFound, string(apperr.CodePathNotFound), "密码库条目不存在", "刷新后重试")
 	case errors.Is(err, vault.ErrTooManyEntries):

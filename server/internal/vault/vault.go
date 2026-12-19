@@ -21,7 +21,6 @@ import (
 
 const (
 	MaxEntries       = 500
-	MaxNameRunes     = 64
 	MaxTagRunes      = 64
 	MaxPasswordBytes = 1024
 	MaxTags          = 20
@@ -33,7 +32,6 @@ const (
 // Entry 是密码库条目。JSON 字段名是 SPEC §9.2 的公开接口契约。
 type Entry struct {
 	ID         string   `json:"id"`
-	Name       string   `json:"name"`
 	Password   string   `json:"password"`
 	Tags       []string `json:"tags"`
 	Note       string   `json:"note"`
@@ -45,7 +43,6 @@ type Entry struct {
 }
 
 var (
-	ErrNameExists     = errors.New("vault: name already exists")
 	ErrPasswordExists = errors.New("vault: password already exists")
 	ErrNotFound       = errors.New("vault: entry not found")
 	ErrTooManyEntries = errors.New("vault: too many entries")
@@ -103,22 +100,40 @@ func (s *Service) Get(uid, id string) (Entry, bool, error) {
 	return Entry{}, false, nil
 }
 
-// Create 新增条目；同名时只有 overwrite 为真才覆盖密码、标签与备注。
-// 名称为空时自动命名为「密码」并保证不重名。密码与库内已有条目重复时
-// 返回 ErrPasswordExists，避免同一密码反复入库。
-func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
-	in.ID = ""
+// CategoryOf 返回条目的主分类（首个标签），未分类按 default 处理。
+func CategoryOf(e Entry) string {
+	for _, tag := range e.Tags {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			return tag
+		}
+	}
+	return "default"
+}
+
+type entryKey struct {
+	password string
+	category string
+}
+
+func keyOf(e Entry) entryKey {
+	return entryKey{password: e.Password, category: CategoryOf(e)}
+}
+
+func keyFor(password, category string) entryKey {
+	return entryKey{password: password, category: category}
+}
+
+// Create 新增条目。同一分类内密码与已有条目重复时返回 ErrPasswordExists；
+// 同一密码允许存在于不同分类。条目唯一性由服务端生成的时间戳随机 id 保证。
+func (s *Service) Create(uid string, in Entry) (Entry, error) {
 	now := nowUTC()
+	in.ID = ""
 	in.CreatedAt = now
 	in.UpdatedAt = now
 	in.LastUsedAt = ""
 	in.UseCount = 0
 	if in.Source == "" {
 		in.Source = SourceManual
-	}
-	unnamed := strings.TrimSpace(in.Name) == ""
-	if unnamed {
-		in.Name = "密码"
 	}
 	if in.Password == "" {
 		return Entry{}, &ValidationError{Message: "密码不能为空"}
@@ -140,35 +155,9 @@ func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		if unnamed {
-			in.Name = autoName(entries)
-		}
+		target := keyFor(in.Password, CategoryOf(in))
 		for i := range entries {
-			if entries[i].Name != in.Name {
-				continue
-			}
-			if !overwrite {
-				return nil, ErrNameExists
-			}
-			for j := range entries {
-				if j != i && entries[j].Password == in.Password {
-					return nil, ErrPasswordExists
-				}
-			}
-			updated := entries[i]
-			updated.Password = in.Password
-			updated.Tags = cloneTags(in.Tags)
-			updated.Note = in.Note
-			updated.UpdatedAt = now
-			if updated.Source == "" {
-				updated.Source = in.Source
-			}
-			entries[i] = updated
-			out = updated
-			return encryptEntries(key, entries)
-		}
-		for i := range entries {
-			if in.Password != "" && entries[i].Password == in.Password {
+			if in.Password != "" && keyOf(entries[i]) == target {
 				return nil, ErrPasswordExists
 			}
 		}
@@ -308,8 +297,33 @@ func (s *Service) SetCategory(uid string, ids []string, category string) (int, e
 		if err != nil {
 			return nil, err
 		}
+		moved := make([]bool, len(entries))
+		kept := make(map[entryKey]bool, len(entries))
 		for i := range entries {
-			if !set[entries[i].ID] {
+			if set[entries[i].ID] {
+				moved[i] = true
+				continue
+			}
+			kept[keyOf(entries[i])] = true
+		}
+		// 目标分类里已有相同密码时整批拒绝，保持「密码 + 分类」唯一。
+		target := make(map[entryKey]bool, len(entries))
+		for i := range entries {
+			if !moved[i] {
+				continue
+			}
+			key := keyFor(entries[i].Password, category)
+			if kept[key] || target[key] {
+				return nil, ErrPasswordExists
+			}
+			target[key] = true
+		}
+		updated = 0
+		for i := range entries {
+			if !moved[i] {
+				continue
+			}
+			if CategoryOf(entries[i]) == category && len(entries[i].Tags) == 1 {
 				continue
 			}
 			entries[i].Tags = []string{category}
@@ -462,27 +476,7 @@ func (s *Service) ensureKey(uid string) ([]byte, error) {
 	return key, nil
 }
 
-func autoName(entries []Entry) string {
-	used := make(map[string]bool, len(entries))
-	for i := range entries {
-		used[entries[i].Name] = true
-	}
-	if !used["密码"] {
-		return "密码"
-	}
-	for i := 2; ; i++ {
-		name := fmt.Sprintf("密码 (%d)", i)
-		if !used[name] {
-			return name
-		}
-	}
-}
-
 func normalizeEntry(e *Entry) error {
-	e.Name = strings.TrimSpace(e.Name)
-	if utf8.RuneCountInString(e.Name) > MaxNameRunes {
-		return &ValidationError{Message: fmt.Sprintf("名称最多 %d 个字符", MaxNameRunes)}
-	}
 	if len(e.Password) > MaxPasswordBytes {
 		return &ValidationError{Message: fmt.Sprintf("密码最多 %d 字节", MaxPasswordBytes)}
 	}
@@ -507,11 +501,11 @@ func normalizeEntry(e *Entry) error {
 }
 
 func newID() (string, error) {
-	b := make([]byte, 16)
+	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("vault: generate id: %w", err)
 	}
-	return hex.EncodeToString(b), nil
+	return fmt.Sprintf("%d-%s", time.Now().UnixMilli(), hex.EncodeToString(b)), nil
 }
 
 func nowUTC() string {

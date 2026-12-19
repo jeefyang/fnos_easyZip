@@ -130,7 +130,7 @@ function editor(s: AppState): string {
   const categories = categoriesOf(s);
   const categoryList = '<datalist id="vault-categories">' + categories.map((tag) => '<option value="' + esc(tag) + '">').join("") + "</datalist>";
   return '<section class="card vault-editor">' +
-    '<div class="card-h"><div><b>新增密码</b> <span class="muted">同一个密码只保存一次</span></div></div>' +
+    '<div class="card-h"><div><b>新增密码</b> <span class="muted">同一分类里同一个密码只保存一次</span></div></div>' +
     '<form class="vault-form" data-form="vault-add">' +
     '<label class="vault-field wide"><span>密码</span>' +
     '<input type="text" name="password" placeholder="直接输入或粘贴解压密码" autocomplete="off" spellcheck="false"></label>' +
