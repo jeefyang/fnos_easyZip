@@ -12,7 +12,6 @@ export function sourceLabel(source: string): string {
 function matchesQuery(entry: VaultEntry, query: string): boolean {
   if (!query) return true;
   const haystack = [
-    entry.name,
     entry.password,
     ...entry.tags,
     entry.note,
@@ -49,8 +48,6 @@ function sortValue(entry: VaultEntry, key: VaultSortKey): string | number {
       return categoryOf(entry);
     case "source":
       return sourceLabel(entry.source);
-    case "name":
-      return entry.name || "";
     case "password":
       return entry.password || "";
     case "note":
@@ -166,8 +163,7 @@ function rowHtml(s: AppState, entry: VaultEntry, checked: boolean): string {
     : '<span class="vault-unused">尚未使用</span>';
   return '<tr' + (checked ? ' class="selected"' : "") + ">" +
     '<td class="vault-col-check"><input type="checkbox" data-action="vault-select-row" data-id="' + esc(entry.id) + '"' +
-    (checked ? " checked" : "") + ' aria-label="选择密码 ' + esc(entry.name || entry.password) + '"></td>' +
-    '<td class="vault-col-name" data-label="名称">' + esc(entry.name || "—") + "</td>" +
+    (checked ? " checked" : "") + ' aria-label="选择密码 ' + esc(entry.password) + '"></td>' +
     '<td class="vault-col-password" data-label="密码"><code class="vault-secret plain" title="' + esc(entry.password) + '">' +
     esc(entry.password || "（空密码）") + "</code></td>" +
     '<td class="vault-col-category" data-label="分类">' +
@@ -237,7 +233,6 @@ function table(s: AppState, visible: VaultEntry[], selected: Set<string>): strin
     '<table class="vault-table" aria-label="密码库条目">' +
     "<thead><tr>" +
     '<th scope="col" class="vault-col-check">' + headCheck + "</th>" +
-    sortHeader(s, "name", "名称", "vault-col-name") +
     sortHeader(s, "password", "密码", "vault-col-password") +
     sortHeader(s, "category", "分类", "vault-col-category") +
     sortHeader(s, "note", "备注", "vault-col-note") +

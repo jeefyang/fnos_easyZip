@@ -167,7 +167,6 @@ export interface VaultImportResult {
 }
 
 export type VaultSortKey =
-  | "name"
   | "password"
   | "category"
   | "note"
