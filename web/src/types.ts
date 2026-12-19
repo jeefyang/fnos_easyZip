@@ -337,7 +337,7 @@ export interface AppState extends Bootstrap {
   jobsCursor: string | null;
   detailJobId: string | null;
   vaultQuery: string;
-  vaultCategory: string;
+  vaultCategories: string[];
   vaultSource: string;
   vaultSortKey: VaultSortKey;
   vaultSortDir: "asc" | "desc";

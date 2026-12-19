@@ -3,6 +3,8 @@ import type { AppState, ArchiveItem, Bootstrap, Route, Theme } from "./types";
 export interface Store {
   get(): AppState;
   set(patch: Partial<AppState>): void;
+  // 只更新状态不触发整页重绘，供局部 DOM 同步（如密码库勾选）使用。
+  setSilent(patch: Partial<AppState>): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -51,7 +53,7 @@ export function makeInitialState(boot: Bootstrap, mock: boolean): AppState {
     jobsCursor: null,
     detailJobId: null,
     vaultQuery: "",
-    vaultCategory: "",
+    vaultCategories: [],
     vaultSource: "",
     vaultSortKey: "createdAt",
     vaultSortDir: "desc",
@@ -125,6 +127,9 @@ export function createStore(initial: AppState): Store {
     set(patch: Partial<AppState>) {
       state = { ...state, ...patch };
       listeners.forEach((listener) => listener());
+    },
+    setSilent(patch: Partial<AppState>) {
+      state = { ...state, ...patch };
     },
     subscribe(listener: () => void) {
       listeners.add(listener);

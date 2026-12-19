@@ -16,7 +16,7 @@ import {
   createStore, currentArchive, makeInitialState, routeFromHash, type Store
 } from "./store";
 import { esc, fmtBytes } from "./ui";
-import { entriesOfCategory, filteredVault } from "./views/vault";
+import { consumeVaultScrollReset, filteredVault, renderVaultBulkBar, resetVaultScroll, setVaultScrollViewport, syncVaultTable } from "./views/vault";
 import { vaultTemplates, type VaultTemplateFormat } from "./vaultTemplates";
 import { renderApp } from "./views";
 
@@ -188,11 +188,25 @@ function render(): void {
   document.documentElement.dataset.theme = state.prefs.theme;
   const main = appEl.querySelector<HTMLElement>(".main");
   const scrollTop = main?.scrollTop ?? 0;
+  const vaultWrap = appEl.querySelector<HTMLElement>("[data-vault-table]");
+  if (vaultWrap) setVaultScrollViewport(vaultWrap.scrollTop, vaultWrap.clientHeight);
   appEl.innerHTML = renderApp(state);
   const nextMain = appEl.querySelector<HTMLElement>(".main");
   if (nextMain) nextMain.scrollTop = scrollTop;
   const nextPickerList = appEl.querySelector<HTMLElement>(".picker-list");
   if (nextPickerList) nextPickerList.scrollTop = pickerScroll;
+  const nextVaultWrap = appEl.querySelector<HTMLElement>("[data-vault-table]");
+  if (nextVaultWrap) {
+    const reset = consumeVaultScrollReset();
+    if (reset) {
+      nextVaultWrap.scrollTop = 0;
+      nextVaultWrap.scrollLeft = vaultWrap?.scrollLeft ?? 0;
+    } else if (vaultWrap) {
+      nextVaultWrap.scrollTop = vaultWrap.scrollTop;
+    }
+    setVaultScrollViewport(nextVaultWrap.scrollTop, nextVaultWrap.clientHeight);
+    syncVaultTable(nextVaultWrap, state);
+  }
   appEl.querySelectorAll<HTMLInputElement>('input[data-indeterminate="1"]').forEach((input) => {
     input.indeterminate = true;
   });
@@ -203,6 +217,30 @@ function render(): void {
   if (focus) restoreFocus(focus);
 }
 
+function syncVaultSelection(): void {
+  const s = store.get();
+  const selected = new Set(s.vaultSelected);
+  const wrap = appEl.querySelector<HTMLElement>("[data-vault-table]");
+  if (!wrap) return;
+  const head = wrap.querySelector<HTMLInputElement>('[data-action="vault-select-all"]');
+  if (head) {
+    let visibleSelected = 0;
+    const visible = filteredVault(s);
+    for (const entry of visible) {
+      if (selected.has(entry.id)) visibleSelected += 1;
+    }
+    head.checked = visible.length > 0 && visibleSelected === visible.length;
+    head.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
+  }
+  wrap.querySelectorAll<HTMLInputElement>('[data-action="vault-select-row"]').forEach((checkbox) => {
+    const checked = selected.has(checkbox.dataset.id || "");
+    checkbox.checked = checked;
+    checkbox.closest("tr")?.classList.toggle("selected", checked);
+  });
+  const bar = appEl.querySelector(".vault-bulkbar");
+  if (bar) bar.outerHTML = renderVaultBulkBar(s);
+}
+
 function showToast(message: string): void {
   if (toastTimer) window.clearTimeout(toastTimer);
   store.set({ toast: message });
@@ -211,7 +249,10 @@ function showToast(message: string): void {
 
 function navigate(route: Route): void {
   const state = store.get();
-  if (state.route !== route) store.set({ route });
+  if (state.route !== route) {
+    if (route === "vault") resetVaultScroll();
+    store.set({ route });
+  }
   if (window.location.hash !== "#/" + route) window.location.hash = "#/" + route;
   const main = appEl.querySelector<HTMLElement>(".main");
   if (main) main.scrollTop = 0;
@@ -1217,15 +1258,28 @@ function handleClick(event: Event): void {
       break;
     }
     case "vault-filter": {
-      store.set({ vaultCategory: target.dataset.category || "" });
+      const value = target.dataset.category || "";
+      const s = store.get();
+      let next: string[];
+      if (!value) {
+        next = [];
+      } else if (s.vaultCategories.includes(value)) {
+        next = s.vaultCategories.filter((tag) => tag !== value);
+      } else {
+        next = [...s.vaultCategories, value];
+      }
+      resetVaultScroll();
+      store.set({ vaultCategories: next });
       break;
     }
     case "vault-clear-filter":
-      store.set({ vaultQuery: "", vaultCategory: "", vaultSource: "" });
+      resetVaultScroll();
+      store.set({ vaultQuery: "", vaultCategories: [], vaultSource: "" });
       break;
     case "vault-sort": {
       const key = (target.dataset.key || "createdAt") as VaultSortKey;
       const s = store.get();
+      resetVaultScroll();
       if (s.vaultSortKey === key) {
         store.set({ vaultSortDir: s.vaultSortDir === "asc" ? "desc" : "asc" });
       } else {
@@ -1237,11 +1291,13 @@ function handleClick(event: Event): void {
     case "vault-select-visible": {
       const s = store.get();
       const ids = filteredVault(s).map((entry) => entry.id);
-      store.set({ vaultSelected: [...new Set([...s.vaultSelected, ...ids])] });
+      store.setSilent({ vaultSelected: [...new Set([...s.vaultSelected, ...ids])] });
+      syncVaultSelection();
       break;
     }
     case "vault-clear-selection":
-      store.set({ vaultSelected: [] });
+      store.setSilent({ vaultSelected: [] });
+      syncVaultSelection();
       break;
     case "vault-batch-delete": {
       const s = store.get();
@@ -1525,7 +1581,8 @@ function handleChange(event: Event): void {
     const selected = input.checked
       ? [...new Set([...s.vaultSelected, entryId])]
       : s.vaultSelected.filter((id) => id !== entryId);
-    store.set({ vaultSelected: selected });
+    store.setSilent({ vaultSelected: selected });
+    syncVaultSelection();
     return;
   }
   if (action === "vault-select-all") {
@@ -1534,16 +1591,8 @@ function handleChange(event: Event): void {
     const selected = new Set(s.vaultSelected);
     if (input.checked) visibleIds.forEach((id) => selected.add(id));
     else visibleIds.forEach((id) => selected.delete(id));
-    store.set({ vaultSelected: [...selected] });
-    return;
-  }
-  if (action === "vault-select-category") {
-    const category = input.value;
-    if (!category) return;
-    const s = store.get();
-    const visibleIds = entriesOfCategory(s, category).map((entry) => entry.id);
-    store.set({ vaultSelected: [...new Set([...s.vaultSelected, ...visibleIds])] });
-    showToast("已选中分类「" + category + "」" + visibleIds.length + " 条");
+    store.setSilent({ vaultSelected: [...selected] });
+    syncVaultSelection();
     return;
   }
   if (action === "vault-batch-category") {
@@ -1656,6 +1705,7 @@ function handleChange(event: Event): void {
       break;
     }
     case "vault-source":
+      resetVaultScroll();
       store.set({ vaultSource: input.value });
       break;
     case "dest":
@@ -1868,7 +1918,10 @@ async function boot(): Promise<void> {
     if (!(input instanceof HTMLInputElement)) return;
     if (input.dataset.field === "vault-query") {
       const s = store.get();
-      if (s.vaultQuery !== input.value) store.set({ vaultQuery: input.value });
+      if (s.vaultQuery !== input.value) {
+        resetVaultScroll();
+        store.set({ vaultQuery: input.value });
+      }
       return;
     }
     if (input.dataset.field === "vault-category-prompt") {
@@ -1879,6 +1932,18 @@ async function boot(): Promise<void> {
     }
   });
   appEl.addEventListener("submit", handleSubmit);
+  appEl.addEventListener("scroll", (event) => {
+    const wrap = event.target;
+    if (!(wrap instanceof HTMLElement) || !wrap.matches("[data-vault-table]")) return;
+    setVaultScrollViewport(wrap.scrollTop, wrap.clientHeight);
+    syncVaultTable(wrap, store.get());
+  }, true);
+  window.addEventListener("resize", () => {
+    const wrap = appEl.querySelector<HTMLElement>("[data-vault-table]");
+    if (!wrap) return;
+    setVaultScrollViewport(wrap.scrollTop, wrap.clientHeight);
+    syncVaultTable(wrap, store.get());
+  });
   appEl.addEventListener("dragstart", handleDragStart);
   appEl.addEventListener("dragover", handleDragOver);
   appEl.addEventListener("drop", handleDrop);
@@ -1907,6 +1972,7 @@ async function boot(): Promise<void> {
   window.addEventListener("hashchange", () => {
     const route = routeFromHash();
     if (route !== store.get().route) {
+      if (route === "vault") resetVaultScroll();
       store.set({ route });
       if (route === "vault") void refreshVault();
     }
