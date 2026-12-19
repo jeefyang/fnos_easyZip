@@ -102,8 +102,7 @@ function toolbar(s: AppState): string {
     "</label>" +
     '<div class="vault-tools">' +
     '<button class="btn small ghost" data-action="vault-templates-open">' + icon("fileText") + "导入模板</button>" +
-    '<label class="btn small ghost" for="vault-import">' + icon("upload") + "导入</label>" +
-    '<input id="vault-import" type="file" accept=".json,.csv,.txt" hidden>' +
+    '<button class="btn small ghost" data-action="vault-import-open">' + icon("upload") + "导入</button>" +
     '<button class="btn small ghost" data-action="vault-export">' + icon("download") + "导出</button>" +
     "</div></section>";
 }

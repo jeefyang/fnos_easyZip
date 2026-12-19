@@ -22,6 +22,19 @@ import { renderApp } from "./views";
 
 const appEl = document.querySelector<HTMLElement>("#app")!;
 
+// 导入文件选择器常驻在 #app 之外：整页重绘会替换页面内的 input，
+// 导致文件对话框打开期间选中的文件触发不了 change 事件。
+const vaultImportInput = document.createElement("input");
+vaultImportInput.type = "file";
+vaultImportInput.accept = ".json,.csv,.txt";
+vaultImportInput.hidden = true;
+document.body.appendChild(vaultImportInput);
+vaultImportInput.addEventListener("change", () => {
+  const file = vaultImportInput.files?.[0];
+  vaultImportInput.value = "";
+  if (file) void handleVaultImport(file);
+});
+
 let store: Store;
 let toastTimer: number | undefined;
 let pickerSeq = 0;
@@ -98,7 +111,7 @@ function restoreFocus(snapshot: FocusSnapshot): void {
       field.value = snapshot.value;
     }
     el.focus({ preventScroll: true });
-    if (!stateDriven && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && snapshot.start !== null) {
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && snapshot.start !== null) {
       try {
         el.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start);
       } catch {
@@ -1422,6 +1435,9 @@ function handleClick(event: Event): void {
       }).catch((error) => showToast("删除失败：" + errorText(error)));
       break;
     }
+    case "vault-import-open":
+      vaultImportInput.click();
+      break;
     case "vault-export":
       if (!window.confirm("导出的 JSON 文件包含明文密码，可能被他人读取。继续导出？")) break;
       void exportVault().then((data) => {
@@ -1572,12 +1588,6 @@ function handleChange(event: Event): void {
       await refreshVault();
       store.set({});
     });
-    return;
-  }
-  if (input.id === "vault-import") {
-    const file = input.files?.[0];
-    input.value = "";
-    if (file) void handleVaultImport(file);
     return;
   }
   const field = input.dataset.field || "";
