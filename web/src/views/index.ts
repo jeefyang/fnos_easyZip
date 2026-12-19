@@ -2,7 +2,7 @@ import type { AppState, Route } from "../types";
 import { esc, icon } from "../ui";
 import { renderExtract } from "./extract";
 import { renderCompress } from "./compress";
-import { renderEncodingPrompt, renderPasswordPrompt, renderPicker } from "./modals";
+import { renderEncodingPrompt, renderPasswordPrompt, renderPicker, renderVaultCategoryPrompt, renderVaultTemplates } from "./modals";
 import { renderQueue } from "./queue";
 import { renderSettings } from "./settings";
 import { renderVault } from "./vault";
@@ -60,5 +60,6 @@ export function renderApp(s: AppState): string {
   return '<div class="app">' + appbar(s) +
     '<main class="main">' + renderView(s) + "</main>" +
     tabbar(s) + toast + renderPicker(s) + renderPasswordPrompt(s) + renderEncodingPrompt(s) +
+    renderVaultCategoryPrompt(s) + renderVaultTemplates(s) +
     "</div>";
 }

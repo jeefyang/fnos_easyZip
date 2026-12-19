@@ -5,9 +5,9 @@ import type {
 import { PREVIEW_MAX_BYTES } from "./types";
 import {
   mockAddVault, mockApplyEncoding, mockBootstrap, mockCancelJob, mockClearFinished,
-  mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockEncodingPlan, mockEntries,
+  mockCreateCompressJob, mockCreateExtractJobs, mockDeleteVault, mockDeleteVaultMany, mockEncodingPlan, mockEntries,
   mockExportVault, mockImportVault, mockJobPassword, mockListJobs, mockListDir, mockListVault,
-  mockPreview, mockReorderJobs, mockRetryDeleteSource, mockRetryJob, mockScanFolder, mockUpdatePrefs
+  mockPreview, mockReorderJobs, mockRetryDeleteSource, mockRetryJob, mockScanFolder, mockSetVaultCategory, mockUpdatePrefs
 } from "./mock";
 
 let mockMode = true;
@@ -146,7 +146,7 @@ export interface ExtractSubmitResult {
 
 export async function createExtractJobs(archives: ArchiveItem[], extract: ExtractDefaults): Promise<ExtractSubmitResult> {
   if (mockMode) {
-    return { jobs: mockCreateExtractJobs(archives, extract.destMode, extract.dest), rejected: [] };
+    return { jobs: mockCreateExtractJobs(archives, extract.destMode, extract.dest, extract.password), rejected: [] };
   }
   const data = await request<{ jobs?: Job[]; rejected?: RejectedItem[] }>("/api/jobs", {
     method: "POST",
@@ -264,7 +264,7 @@ export async function submitJobPassword(
   password: string,
   opts: { save?: boolean; name?: string } = {}
 ): Promise<JobPasswordResult> {
-  if (mockMode) return { job: mockJobPassword(id), saved: null, saveError: null };
+  if (mockMode) return { job: mockJobPassword(id, password), saved: null, saveError: null };
   const data = await request<{ jobs?: Job[]; saved?: VaultEntry; saveError?: { message?: string } }>("/api/jobs/password", {
     method: "POST",
     body: JSON.stringify({ jobIds: [id], password, save: opts.save ?? false, name: opts.name || "" })
@@ -383,6 +383,24 @@ export async function deleteVaultEntry(id: string): Promise<boolean> {
   if (mockMode) return mockDeleteVault(id);
   await request<unknown>("/api/vault/" + encodeURIComponent(id), { method: "DELETE" });
   return true;
+}
+
+export async function deleteVaultEntries(ids: string[]): Promise<number> {
+  if (mockMode) return mockDeleteVaultMany(ids);
+  const data = await request<{ deleted?: number }>("/api/vault/delete", {
+    method: "POST",
+    body: JSON.stringify({ ids })
+  });
+  return data.deleted ?? 0;
+}
+
+export async function setVaultCategory(ids: string[], category: string): Promise<number> {
+  if (mockMode) return mockSetVaultCategory(ids, category);
+  const data = await request<{ updated?: number }>("/api/vault/category", {
+    method: "POST",
+    body: JSON.stringify({ ids, category })
+  });
+  return data.updated ?? 0;
 }
 
 export async function loadVault(): Promise<VaultEntry[]> {

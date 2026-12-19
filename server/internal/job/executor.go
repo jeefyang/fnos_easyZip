@@ -397,6 +397,7 @@ func (m *Manager) probe(ctx context.Context, id string) {
 			cur.Prepared = true
 			cur.ValidatePassword = false
 			cur.Password = res.Hit.Password
+			cur.PasswordTouched = true
 			cur.PasswordTried = triedBase + res.Tried
 			cur.State = StateQueued
 		case res.AllFailed:
@@ -562,6 +563,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 	} else if len(j.Source) > 0 {
 		req.Source = j.Source[0]
 	}
+	passwordTouched := j.PasswordTouched
 	m.mu.Unlock()
 
 	if req.Source == "" {
@@ -582,6 +584,9 @@ func (m *Manager) run(ctx context.Context, id string) {
 	}
 
 	res, err := m.svc.Extract(ctx, req)
+	if (err == nil || res.Target != "") && req.Password != "" && !passwordTouched {
+		m.recordPasswordUse(req.UID, req.Password)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -697,6 +702,7 @@ func (m *Manager) run(ctx context.Context, id string) {
 			cur.Deleted = nil
 			cur.Warnings = []Warning{}
 			cur.Prepared = false
+			cur.PasswordTouched = false
 			cur.ValidatePassword = false
 			cur.PasswordConflict = false
 			cur.LandingDev = 0

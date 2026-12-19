@@ -159,8 +159,8 @@ const jobs: Job[] = [
 ];
 
 const vault: VaultEntry[] = [
-  { id: "vault-1", name: "家里 NAS", password: "easyzip-demo", tags: ["常用"], note: "家庭备份", createdAt: ago(60 * 24 * 9), lastUsedAt: ago(10), source: "manual" },
-  { id: "vault-2", name: "公司备份", password: "backup-2026", tags: ["工作"], note: "", createdAt: ago(60 * 24 * 3), lastUsedAt: null, source: "manual" }
+  { id: "vault-1", name: "家里 NAS", password: "easyzip-demo", tags: ["常用"], note: "家庭备份", createdAt: ago(60 * 24 * 9), updatedAt: ago(60 * 24 * 9), lastUsedAt: ago(10), useCount: 3, source: "manual" },
+  { id: "vault-2", name: "公司备份", password: "backup-2026", tags: ["工作"], note: "", createdAt: ago(60 * 24 * 3), updatedAt: ago(60 * 24 * 3), lastUsedAt: null, useCount: 0, source: "manual" }
 ];
 
 const prefs: Prefs = {
@@ -225,9 +225,15 @@ function parentPath(path: string): string {
   return parts.join("/") || "/";
 }
 
-export function mockCreateExtractJobs(archives: ArchiveItem[], destMode: "here" | "custom", dest: string): Job[] {
+export function mockCreateExtractJobs(archives: ArchiveItem[], destMode: "here" | "custom", dest: string, password = ""): Job[] {
+  const touched = new Set<string>();
   const created = archives.map((archive) => {
     const order = nextOrder();
+    const jobPassword = archive.password || password;
+    if (jobPassword && !touched.has(jobPassword)) {
+      touched.add(jobPassword);
+      touchVaultByPassword(jobPassword);
+    }
     const job: Job = {
       id: "job-" + (Date.now() + order),
       kind: "extract",
@@ -323,33 +329,57 @@ export function mockClearFinished(): number {
   return before - db.jobs.length;
 }
 
+function touchVaultByPassword(password: string): void {
+  const entry = db.vault.find((item) => item.password === password);
+  if (!entry) return;
+  entry.lastUsedAt = new Date().toISOString();
+  entry.useCount = (entry.useCount || 0) + 1;
+}
+
 export function mockAddVault(name: string, password: string, tags: string[] = [], overwrite = false, note = ""): VaultEntry {
+  if (!password) throw new Error("密码不能为空");
   const cleanName = name.trim();
   const cleanTags = tags.length ? [...tags] : ["default"];
-  if (!overwrite && db.vault.some((entry) => entry.password === password)) {
-    throw new Error("该密码已在密码库中");
-  }
+  const now = new Date().toISOString();
   if (overwrite && cleanName) {
     const existing = db.vault.find((entry) => entry.name === cleanName);
     if (existing) {
+      if (db.vault.some((entry) => entry !== existing && entry.password === password)) {
+        throw new Error("该密码已在密码库中");
+      }
       existing.password = password;
       existing.tags = cleanTags;
       existing.note = note;
+      existing.updatedAt = now;
       return clone(existing);
     }
   }
+  if (db.vault.some((entry) => entry.password === password)) {
+    throw new Error("该密码已在密码库中");
+  }
   const entry: VaultEntry = {
-    id: "vault-" + Date.now(),
-    name: cleanName || "密码 " + (db.vault.length + 1),
+    id: "vault-" + Date.now() + "-" + db.vault.length,
+    name: cleanName || autoVaultName(),
     password,
     tags: cleanTags,
     note,
-    createdAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
     lastUsedAt: null,
+    useCount: 0,
     source: "manual"
   };
   db.vault.push(entry);
   return clone(entry);
+}
+
+function autoVaultName(): string {
+  const used = new Set(db.vault.map((entry) => entry.name));
+  if (!used.has("密码")) return "密码";
+  for (let i = 2; ; i++) {
+    const name = "密码 (" + i + ")";
+    if (!used.has(name)) return name;
+  }
 }
 
 export function mockDeleteVault(id: string): boolean {
@@ -358,13 +388,33 @@ export function mockDeleteVault(id: string): boolean {
   return db.vault.length !== before;
 }
 
+export function mockDeleteVaultMany(ids: string[]): number {
+  const set = new Set(ids);
+  const before = db.vault.length;
+  db.vault = db.vault.filter((entry) => !set.has(entry.id));
+  return before - db.vault.length;
+}
+
+export function mockSetVaultCategory(ids: string[], category: string): number {
+  const set = new Set(ids);
+  const tag = category.trim() || "default";
+  let updated = 0;
+  for (const entry of db.vault) {
+    if (!set.has(entry.id)) continue;
+    entry.tags = [tag];
+    entry.updatedAt = new Date().toISOString();
+    updated += 1;
+  }
+  return updated;
+}
+
 export function mockListVault(): VaultEntry[] {
   return clone(db.vault);
 }
 
 export function mockExportVault(): VaultExport {
   return clone({
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     entries: db.vault
   });
@@ -377,80 +427,167 @@ interface ImportRow {
   note?: string;
 }
 
+function jsonImportRows(parsed: unknown, inherited: string[] = [], out: ImportRow[] = []): ImportRow[] {
+  if (typeof parsed === "string") {
+    out.push({ name: "", password: parsed, tags: [...inherited] });
+    return out;
+  }
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) jsonImportRows(item, inherited, out);
+    return out;
+  }
+  if (!parsed || typeof parsed !== "object") return out;
+  const obj = parsed as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(obj, "entries") && Array.isArray(obj.entries)) {
+    return jsonImportRows(obj.entries, inherited, out);
+  }
+  if (Object.prototype.hasOwnProperty.call(obj, "list") && Array.isArray(obj.list)) {
+    const category = String(obj.Category ?? obj.category ?? "").trim();
+    const tags = category ? [category] : [...inherited];
+    for (const item of obj.list) jsonImportRows(item, tags, out);
+    return out;
+  }
+  const ownTags = Array.isArray(obj.tags) ? obj.tags.map(String) : [];
+  const category = String(obj.category ?? "").trim();
+  const tags = ownTags.length ? ownTags : category ? [category] : [...inherited];
+  out.push({
+    name: String(obj.name ?? "").trim(),
+    password: String(obj.password ?? ""),
+    tags,
+    note: String(obj.note ?? "")
+  });
+  return out;
+}
+
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ",") {
+      cells.push(cell);
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  cells.push(cell);
+  return cells;
+}
+
+function splitCategories(value: string): string[] {
+  return value.split(/[|;]/).map((part) => part.trim()).filter(Boolean);
+}
+
 function importRows(text: string, fileName: string): ImportRow[] {
+  const clean = text.replace(/^\uFEFF/, "");
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".json")) {
-    const parsed = JSON.parse(text) as unknown;
-    const list = Array.isArray(parsed)
-      ? parsed
-      : (parsed && typeof parsed === "object" && Array.isArray((parsed as { entries?: unknown }).entries)
-        ? (parsed as { entries: unknown[] }).entries
-        : []);
-    return list
-      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-      .map((item) => ({
-        name: String(item.name ?? "").trim(),
-        password: String(item.password ?? ""),
-        tags: Array.isArray(item.tags) ? item.tags.map(String) : [],
-        note: String(item.note ?? "")
-      }));
+    return jsonImportRows(JSON.parse(clean));
   }
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lines = clean.split(/\r?\n/);
   if (lower.endsWith(".csv")) {
-    const [header, ...body] = lines;
-    const cols = header.split(",").map((cell) => cell.trim().toLowerCase());
-    const nameAt = cols.indexOf("name");
+    const nonEmpty = lines.filter((line) => line.trim() !== "");
+    if (!nonEmpty.length) return [];
+    const cols = parseCsvLine(nonEmpty[0]).map((cell) => cell.trim().toLowerCase());
     const passAt = cols.indexOf("password");
-    if (nameAt < 0) throw new Error("CSV 缺少 name 列");
-    return body.map((line) => {
-      const cells = line.split(",");
+    if (passAt < 0) throw new Error("CSV 缺少 password 列");
+    const nameAt = cols.indexOf("name");
+    const categoryAt = cols.indexOf("category");
+    const tagsAt = cols.indexOf("tags");
+    const noteAt = cols.indexOf("note");
+    return nonEmpty.slice(1).map((line) => {
+      const cells = parseCsvLine(line);
+      const tags = splitCategories((categoryAt >= 0 ? cells[categoryAt] : "") || "");
+      const tagList = tags.length ? tags : splitCategories((tagsAt >= 0 ? cells[tagsAt] : "") || "");
       return {
-        name: (cells[nameAt] || "").trim(),
-        password: passAt >= 0 ? cells[passAt] || "" : ""
+        name: nameAt >= 0 ? (cells[nameAt] || "").trim() : "",
+        password: cells[passAt] || "",
+        tags: tagList,
+        note: noteAt >= 0 ? (cells[noteAt] || "") : ""
       };
-    });
+    }).filter((row) => row.password.trim() !== "");
   }
-  return lines
-    .filter((line) => !line.startsWith("#"))
-    .map((line) => {
-      const at = line.indexOf("\t") >= 0 ? line.indexOf("\t") : line.indexOf(":");
-      return at >= 0
-        ? { name: line.slice(0, at).trim(), password: line.slice(at + 1) }
-        : { name: line, password: "" };
-    });
+  return lines.map((line) => line.trim()).filter(Boolean).map((password) => ({ name: "", password, tags: [] }));
 }
 
 export function mockImportVault(text: string, fileName: string, overwrite: boolean): VaultImportResult {
-  const rows = importRows(text, fileName).filter((row) => row.name);
-  const result: VaultImportResult = { total: rows.length, imported: 0, overwritten: 0, skipped: 0 };
+  const rows = importRows(text, fileName);
+  const result: VaultImportResult = { total: rows.length, imported: 0, overwritten: 0, skipped: 0, importedIds: [] };
+  const importedByPassword = new Map<string, string>();
+  const hadCategory = rows.some((row) => (row.tags || []).length > 0);
   for (const row of rows) {
-    const existing = db.vault.find((entry) => entry.name === row.name);
-    if (!existing) {
-      db.vault.push({
-        id: "vault-" + Date.now() + "-" + db.vault.length,
-        name: row.name,
-        password: row.password,
-        tags: row.tags || [],
-        note: row.note || "",
-        createdAt: new Date().toISOString(),
-        lastUsedAt: null,
-        source: "import"
-      });
-      result.imported += 1;
-      continue;
-    }
-    if (existing.password === row.password) {
+    const password = row.password;
+    if (!password) {
       result.skipped += 1;
       continue;
     }
-    if (overwrite) {
-      existing.password = row.password;
+    const tags = row.tags && row.tags.length ? row.tags : ["default"];
+    const name = row.name.trim();
+    const byName = name ? db.vault.find((entry) => entry.name === name) : undefined;
+    if (byName) {
+      if (byName.password === password) {
+        result.skipped += 1;
+        continue;
+      }
+      if (importedByPassword.has(password)) {
+        result.skipped += 1;
+        continue;
+      }
+      if (!overwrite) {
+        result.skipped += 1;
+        result.conflicts = [...(result.conflicts || []), { name, index: 0 }];
+        continue;
+      }
+      if (db.vault.some((entry) => entry !== byName && entry.password === password)) {
+        result.skipped += 1;
+        continue;
+      }
+      byName.password = password;
+      byName.tags = [...tags];
+      byName.note = row.note || "";
+      byName.updatedAt = new Date().toISOString();
+      importedByPassword.set(password, byName.id);
       result.overwritten += 1;
-    } else {
-      result.skipped += 1;
-      result.conflicts = [...(result.conflicts || []), { name: row.name, index: 0 }];
+      continue;
     }
+    if (db.vault.some((entry) => entry.password === password)) {
+      result.skipped += 1;
+      continue;
+    }
+    const now = new Date().toISOString();
+    const entry: VaultEntry = {
+      id: "vault-" + Date.now() + "-" + db.vault.length,
+      name: name || autoVaultName(),
+      password,
+      tags: [...tags],
+      note: row.note || "",
+      createdAt: now,
+      updatedAt: now,
+      lastUsedAt: null,
+      useCount: 0,
+      source: "import"
+    };
+    db.vault.push(entry);
+    importedByPassword.set(password, entry.id);
+    result.importedIds = [...(result.importedIds || []), entry.id];
+    result.imported += 1;
   }
+  result.needsCategory = !hadCategory && Boolean(result.importedIds?.length);
   return result;
 }
 
@@ -480,12 +617,13 @@ export function mockUpdatePrefs(patch: Partial<Prefs>): Prefs {
   return clone(db.prefs);
 }
 
-export function mockJobPassword(id: string): Job | null {
+export function mockJobPassword(id: string, password = ""): Job | null {
   const job = db.jobs.find((item) => item.id === id);
   if (!job) return null;
   job.state = "queued";
   job.phase = "queued";
   job.passwordTried += 1;
+  touchVaultByPassword(password);
   job.log?.push("已提交手动密码，重新排队");
   return clone(job);
 }
@@ -557,6 +695,7 @@ export function mockEntries(path: string, password?: string): EntriesPage {
     const message = password ? "密码错误，请重试" : "该压缩包已加密，请输入密码";
     throw Object.assign(new Error(message), { code });
   }
+  if (archive?.id === "arc-secret" && password) touchVaultByPassword(password);
   const files = archive ? flattenFiles(archive.files) : [];
   const entries: ArchiveEntry[] = files.map((file, index) => ({
     index,

@@ -22,6 +22,7 @@ import (
 const (
 	MaxEntries       = 500
 	MaxNameRunes     = 64
+	MaxTagRunes      = 64
 	MaxPasswordBytes = 1024
 	MaxTags          = 20
 
@@ -37,7 +38,9 @@ type Entry struct {
 	Tags       []string `json:"tags"`
 	Note       string   `json:"note"`
 	CreatedAt  string   `json:"createdAt"`
+	UpdatedAt  string   `json:"updatedAt,omitempty"`
 	LastUsedAt string   `json:"lastUsedAt,omitempty"`
+	UseCount   int      `json:"useCount"`
 	Source     string   `json:"source"`
 }
 
@@ -105,8 +108,11 @@ func (s *Service) Get(uid, id string) (Entry, bool, error) {
 // 返回 ErrPasswordExists，避免同一密码反复入库。
 func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 	in.ID = ""
-	in.CreatedAt = nowUTC()
+	now := nowUTC()
+	in.CreatedAt = now
+	in.UpdatedAt = now
 	in.LastUsedAt = ""
+	in.UseCount = 0
 	if in.Source == "" {
 		in.Source = SourceManual
 	}
@@ -144,10 +150,16 @@ func (s *Service) Create(uid string, in Entry, overwrite bool) (Entry, error) {
 			if !overwrite {
 				return nil, ErrNameExists
 			}
+			for j := range entries {
+				if j != i && entries[j].Password == in.Password {
+					return nil, ErrPasswordExists
+				}
+			}
 			updated := entries[i]
 			updated.Password = in.Password
 			updated.Tags = cloneTags(in.Tags)
 			updated.Note = in.Note
+			updated.UpdatedAt = now
 			if updated.Source == "" {
 				updated.Source = in.Source
 			}
@@ -211,11 +223,127 @@ func (s *Service) Delete(uid, id string) error {
 	})
 }
 
-// Touch 更新条目的 lastUsedAt。条目已不存在时什么也不做。
+// DeleteMany 批量删除条目，返回实际删除数量。不存在的 id 忽略。
+func (s *Service) DeleteMany(uid string, ids []string) (int, error) {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			set[id] = true
+		}
+	}
+	if len(set) == 0 {
+		return 0, nil
+	}
+	if _, found, err := s.store.Read(uid, store.FileVault); err != nil {
+		return 0, err
+	} else if !found {
+		return 0, nil
+	}
+	key, err := s.readKey(uid)
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	err = s.store.UpdateFile(uid, store.FileVault, func(old []byte, found bool) ([]byte, error) {
+		if !found {
+			return nil, nil
+		}
+		entries, err := decodeEntries(key, old, true)
+		if err != nil {
+			return nil, err
+		}
+		kept := make([]Entry, 0, len(entries))
+		for _, e := range entries {
+			if set[e.ID] {
+				deleted++
+				continue
+			}
+			kept = append(kept, e)
+		}
+		if deleted == 0 {
+			return old, nil
+		}
+		return encryptEntries(key, kept)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+// SetCategory 把若干条目的分类替换为 category（空值按 default）。
+func (s *Service) SetCategory(uid string, ids []string, category string) (int, error) {
+	category = strings.TrimSpace(category)
+	if category == "" {
+		category = "default"
+	}
+	if utf8.RuneCountInString(category) > MaxTagRunes {
+		return 0, &ValidationError{Message: fmt.Sprintf("分类最多 %d 个字符", MaxTagRunes)}
+	}
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			set[id] = true
+		}
+	}
+	if len(set) == 0 {
+		return 0, nil
+	}
+	if _, found, err := s.store.Read(uid, store.FileVault); err != nil {
+		return 0, err
+	} else if !found {
+		return 0, nil
+	}
+	key, err := s.readKey(uid)
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	now := nowUTC()
+	err = s.store.UpdateFile(uid, store.FileVault, func(old []byte, found bool) ([]byte, error) {
+		if !found {
+			return nil, nil
+		}
+		entries, err := decodeEntries(key, old, true)
+		if err != nil {
+			return nil, err
+		}
+		for i := range entries {
+			if !set[entries[i].ID] {
+				continue
+			}
+			entries[i].Tags = []string{category}
+			entries[i].UpdatedAt = now
+			updated++
+		}
+		if updated == 0 {
+			return old, nil
+		}
+		return encryptEntries(key, entries)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+// Touch 更新条目的 lastUsedAt 并累加使用次数。条目已不存在时什么也不做。
 func (s *Service) Touch(uid, id string, at time.Time) error {
 	if id == "" {
 		return nil
 	}
+	return s.touchMatching(uid, func(e Entry) bool { return e.ID == id }, at)
+}
+
+// TouchPassword 把明文密码匹配的条目记为已使用；条目不存在时什么也不做。
+func (s *Service) TouchPassword(uid, password string, at time.Time) error {
+	if password == "" {
+		return nil
+	}
+	return s.touchMatching(uid, func(e Entry) bool { return e.Password == password }, at)
+}
+
+func (s *Service) touchMatching(uid string, match func(Entry) bool, at time.Time) error {
 	key, err := s.readKey(uid)
 	if errors.Is(err, ErrMissingKey) {
 		return nil
@@ -232,14 +360,20 @@ func (s *Service) Touch(uid, id string, at time.Time) error {
 		if err != nil {
 			return nil, err
 		}
+		changed := false
 		for i := range entries {
-			if entries[i].ID != id {
+			if !match(entries[i]) {
 				continue
 			}
 			entries[i].LastUsedAt = stamp
-			return encryptEntries(key, entries)
+			entries[i].UseCount++
+			changed = true
+			break
 		}
-		return nil, nil
+		if !changed {
+			return old, nil
+		}
+		return encryptEntries(key, entries)
 	})
 }
 
@@ -346,9 +480,6 @@ func autoName(entries []Entry) string {
 
 func normalizeEntry(e *Entry) error {
 	e.Name = strings.TrimSpace(e.Name)
-	if e.Name == "" {
-		return &ValidationError{Message: "名称不能为空"}
-	}
 	if utf8.RuneCountInString(e.Name) > MaxNameRunes {
 		return &ValidationError{Message: fmt.Sprintf("名称最多 %d 个字符", MaxNameRunes)}
 	}
@@ -361,6 +492,9 @@ func normalizeEntry(e *Entry) error {
 		tag = strings.TrimSpace(tag)
 		if tag == "" || seen[tag] {
 			continue
+		}
+		if utf8.RuneCountInString(tag) > MaxTagRunes {
+			return &ValidationError{Message: fmt.Sprintf("分类最多 %d 个字符", MaxTagRunes)}
 		}
 		seen[tag] = true
 		tags = append(tags, tag)

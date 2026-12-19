@@ -304,6 +304,10 @@ func (s *Store) UpdateFile(uid string, file File, fn func(old []byte, found bool
 		if err != nil {
 			return err
 		}
+		// nil 表示回调没有产生改动，不落盘，避免把原文件截断为空。
+		if out == nil {
+			return nil
+		}
 		return atomicWrite(p, out)
 	})
 }

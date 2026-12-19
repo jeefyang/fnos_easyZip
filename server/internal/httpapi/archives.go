@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"easyzip/internal/apperr"
@@ -138,6 +140,7 @@ func (s *Server) handleArchiveEntries(w http.ResponseWriter, r *http.Request) {
 		FailApp(w, err)
 		return
 	}
+	s.touchVaultPassword(id.UID, q.Get("password"))
 
 	offset, limit, bad := parsePage(q.Get("offset"), q.Get("limit"))
 	if bad {
@@ -330,6 +333,7 @@ func (s *Server) handleArchivePreview(w http.ResponseWriter, r *http.Request) {
 		Fail(w, http.StatusInternalServerError, string(apperr.CodeInternal), "预览文件未生成", "换一个条目或反馈诊断信息")
 		return
 	}
+	s.touchVaultPassword(access.id.UID, password)
 	buf, truncated, err := readPreview(path, maxBytes)
 	if err != nil {
 		FailApp(w, err)
@@ -363,6 +367,16 @@ func (s *Server) handleArchivePreview(w http.ResponseWriter, r *http.Request) {
 		data.Base64 = true
 	}
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: data})
+}
+
+// touchVaultPassword 在带密码读取成功时更新密码库的最近使用时间。
+func (s *Server) touchVaultPassword(uid int, password string) {
+	if s.Vault == nil || password == "" {
+		return
+	}
+	if err := s.Vault.TouchPassword(strconv.Itoa(uid), password, time.Now().UTC()); err != nil {
+		slog.Warn("记录密码使用失败", "uid", uid, "err", err)
+	}
 }
 
 func parsePreviewBytes(raw string) (int, bool) {

@@ -171,6 +171,63 @@ func TestVaultHTTPImportRawJSON(t *testing.T) {
 	}
 }
 
+func TestVaultHTTPBatchCategoryAndDelete(t *testing.T) {
+	s := newVaultServer(t)
+	body := bytes.NewBufferString(`["pw-a", "pw-b", "pw-c"]`)
+	rec := serveT3(s, vaultRequest(http.MethodPost, "/api/vault/import?format=json", "2300", body, "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import = %d %s", rec.Code, rec.Body.String())
+	}
+	var result vault.ImportResult
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &result); err != nil || result.Imported != 3 || len(result.ImportedIDs) != 3 || !result.NeedsCategory {
+		t.Fatalf("import result = %+v err=%v", result, err)
+	}
+	ids := result.ImportedIDs
+
+	catBody, _ := json.Marshal(map[string]any{"ids": ids[:2], "category": "新分类"})
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault/category", "2300", bytes.NewBuffer(catBody), "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("category = %d %s", rec.Code, rec.Body.String())
+	}
+	var updated struct {
+		Updated int `json:"updated"`
+	}
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &updated); err != nil || updated.Updated != 2 {
+		t.Fatalf("category response = %+v err=%v", updated, err)
+	}
+
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "2300", nil, ""))
+	var entries []vault.Entry
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &entries); err != nil || len(entries) != 3 {
+		t.Fatalf("entries = %+v err=%v", entries, err)
+	}
+	if entries[0].Tags[0] != "新分类" || entries[1].Tags[0] != "新分类" || entries[2].Tags[0] != "default" {
+		t.Fatalf("tags after category = %+v", entries)
+	}
+
+	delBody, _ := json.Marshal(map[string]any{"ids": []string{ids[0], ids[2], "missing"}})
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault/delete", "2300", bytes.NewBuffer(delBody), "application/json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch delete = %d %s", rec.Code, rec.Body.String())
+	}
+	var deleted struct {
+		Deleted int `json:"deleted"`
+	}
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &deleted); err != nil || deleted.Deleted != 2 {
+		t.Fatalf("batch delete response = %+v err=%v", deleted, err)
+	}
+	rec = serveT3(s, vaultRequest(http.MethodGet, "/api/vault", "2300", nil, ""))
+	if err := json.Unmarshal(decodeVault(t, rec).Data, &entries); err != nil || len(entries) != 1 || entries[0].ID != ids[1] {
+		t.Fatalf("entries after delete = %+v err=%v", entries, err)
+	}
+
+	empty := bytes.NewBufferString(`{"ids":[]}`)
+	rec = serveT3(s, vaultRequest(http.MethodPost, "/api/vault/delete", "2300", empty, "application/json"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty batch delete = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestVaultHTTPValidation(t *testing.T) {
 	s := newVaultServer(t)
 	body := bytes.NewBufferString(`{"name":""}`)

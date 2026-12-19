@@ -47,6 +47,11 @@ type PasswordTrier interface {
 	Try(ctx context.Context, req password.Request) (password.Result, error)
 }
 
+// PasswordUsage 记录成功使用过的密码，*vault.Service 直接满足。
+type PasswordUsage interface {
+	TouchPassword(uid, password string, at time.Time) error
+}
+
 // Compressor 是压缩任务需要的最小接口，*compress.Service 直接满足。
 type Compressor interface {
 	Compress(ctx context.Context, req compress.Request) (compress.Result, error)
@@ -111,6 +116,7 @@ type Manager struct {
 	svc         Extractor
 	comp        Compressor
 	pw          PasswordTrier
+	usage       PasswordUsage
 	concurrency int
 
 	jobs     map[string]*Job
@@ -207,6 +213,30 @@ func (m *Manager) SetPasswordTrier(pw PasswordTrier) {
 	m.mu.Unlock()
 }
 
+// SetPasswordUsage 注入密码使用记录器；应在 Start 前调用。
+func (m *Manager) SetPasswordUsage(usage PasswordUsage) {
+	m.mu.Lock()
+	m.usage = usage
+	m.mu.Unlock()
+}
+
+// recordPasswordUse 在任务成功使用密码后更新密码库的最近使用时间与次数。
+func (m *Manager) recordPasswordUse(uid int, password string) {
+	if password == "" {
+		return
+	}
+	m.mu.Lock()
+	usage := m.usage
+	now := m.now().UTC()
+	m.mu.Unlock()
+	if usage == nil {
+		return
+	}
+	if err := usage.TouchPassword(strconv.Itoa(uid), password, now); err != nil {
+		slog.Warn("记录密码使用失败", "uid", uid, "err", err)
+	}
+}
+
 // SetCompressor 注入压缩服务；未配置时压缩入队返回 503。
 func (m *Manager) SetCompressor(c Compressor) {
 	m.mu.Lock()
@@ -284,6 +314,7 @@ func (m *Manager) SetPassword(uid int, ids []string, password string) ([]*Job, e
 		}
 		j.Password = password
 		j.Prepared = false
+		j.PasswordTouched = false
 		j.ValidatePassword = true
 		j.PasswordConflict = false
 		j.Error = nil
@@ -847,6 +878,7 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 		j.EndedAt = nil
 		j.RetryAt = time.Time{}
 		j.PartPath = ""
+		j.Prepared = false
 		j.Order = m.frontOrderLocked(j.OwnerUID)
 		if err := m.persistLocked(j.OwnerUID); err != nil {
 			m.mu.Unlock()
@@ -931,6 +963,7 @@ func (m *Manager) Retry(ctx context.Context, uid int, id string, isAdmin bool) (
 	j.EndedAt = nil
 	j.PasswordTried = 0
 	j.Prepared = false
+	j.PasswordTouched = false
 	j.ValidatePassword = false
 	j.PasswordConflict = false
 	j.RetryAt = time.Time{}

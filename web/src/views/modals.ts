@@ -1,6 +1,7 @@
 import type { AppState, FsEntry, PickerPurpose } from "../types";
 import { ENCODINGS } from "../types";
 import { encodingLabel, esc, fmtBytes, icon } from "../ui";
+import { vaultTemplates, type VaultTemplateFormat } from "../vaultTemplates";
 
 const archivePattern = /\.(7z|zip|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|tzst|lz4|br|001|gpg|pgp|asc|z\d{2}|r\d{2}|part\d+\.(rar|7z|zip))$/i;
 
@@ -108,6 +109,58 @@ export function renderPasswordPrompt(s: AppState): string {
     '<button class="btn" type="button" data-action="password-cancel">取消</button>' +
     '<button class="btn primary" type="submit">解锁</button>' +
     "</div></form></div>";
+}
+
+export function renderVaultCategoryPrompt(s: AppState): string {
+  const prompt = s.vaultCategoryPrompt;
+  if (!prompt.open) return "";
+  const categories = [...new Set(s.vault.flatMap((entry) => entry.tags.length ? entry.tags : ["default"]))]
+    .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const chips = categories.map((tag) =>
+    '<button type="button" class="vault-chip' + (prompt.category === tag ? " on" : "") +
+    '" data-action="vault-category-pick" data-category="' + esc(tag) + '">' + esc(tag) + "</button>").join("");
+  const options = categories.map((tag) => '<option value="' + esc(tag) + '">').join("");
+  return '<div class="modal" role="dialog" aria-modal="true" aria-label="选择导入分类">' +
+    '<form class="modal-card narrow" data-form="vault-import-category">' +
+    '<div class="modal-h"><b>导入成功 · 选择分类</b></div>' +
+    '<p class="muted">已导入 ' + prompt.imported + " 条密码" +
+    (prompt.fileName ? "（" + esc(prompt.fileName) + "）" : "") +
+    "。选择一个已有分类，或输入新分类名称；留空则保存为 default。</p>" +
+    (chips ? '<div class="vault-chips vault-pick-chips">' + chips + "</div>" : "") +
+    '<label class="vault-field"><span>分类</span>' +
+    '<input type="text" name="category" data-field="vault-category-prompt" value="' + esc(prompt.category) +
+    '" list="vault-categories-prompt" placeholder="选择已有分类或输入新分类" autocomplete="off" autofocus>' +
+    '<datalist id="vault-categories-prompt">' + options + "</datalist></label>" +
+    '<div class="modal-foot">' +
+    '<button class="btn" type="button" data-action="vault-category-skip">保留 default</button>' +
+    '<span class="grow"></span>' +
+    '<button class="btn primary" type="submit">应用分类</button>' +
+    "</div></form></div>";
+}
+
+export function renderVaultTemplates(s: AppState): string {
+  if (!s.vaultTemplatesOpen) return "";
+  const order: VaultTemplateFormat[] = ["json", "csv", "txt"];
+  const rows = order.map((key) => {
+    const tpl = vaultTemplates[key];
+    const examples = tpl.examples.map((line) => "<code>" + esc(line) + "</code>").join("");
+    return '<div class="vault-template">' +
+      '<div class="vault-template-head"><b>' + esc(tpl.label) + '</b><span class="muted tiny">' + esc(tpl.fileName) + "</span>" +
+      '<span class="grow"></span>' +
+      '<button class="btn small" type="button" data-action="vault-template-download" data-tpl="' + key + '">' +
+      icon("download") + "下载模板</button></div>" +
+      '<p class="muted">' + esc(tpl.description) + "</p>" +
+      '<div class="vault-template-example">' + examples + "</div></div>";
+  }).join("");
+  return '<div class="modal" role="dialog" aria-modal="true" aria-label="导入模板">' +
+    '<div class="modal-card templates-card">' +
+    '<div class="modal-h"><b>导入模板</b>' +
+    '<button class="icon-btn" data-action="vault-templates-close" aria-label="关闭">' + icon("x") + "</button></div>" +
+    '<p class="muted">按模板准备文件后点击「导入」选择文件。JSON 与 CSV 中写了分类的条目会直接归入对应分类；未写分类的条目导入后可统一选择分类。</p>' +
+    '<div class="vault-template-list">' + rows + "</div>" +
+    '<div class="modal-foot"><span class="grow"></span>' +
+    '<button class="btn" type="button" data-action="vault-templates-close">关闭</button></div>' +
+    "</div></div>";
 }
 
 export function renderEncodingPrompt(s: AppState): string {

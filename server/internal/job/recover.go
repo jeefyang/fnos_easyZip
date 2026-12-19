@@ -183,6 +183,7 @@ func (m *Manager) recoverUserLocked(uid int, allowed map[string]bool, denied map
 				j.Password = ""
 				j.PasswordTried = 0
 				j.Prepared = false
+				j.PasswordTouched = false
 				j.ValidatePassword = false
 				j.PasswordConflict = false
 				j.Phase = nil

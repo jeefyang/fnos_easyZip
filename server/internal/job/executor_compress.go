@@ -33,6 +33,8 @@ func (m *Manager) runCompress(ctx context.Context, id string) {
 		return
 	}
 	req := m.compressRequest(j)
+	owner := j.OwnerUID
+	usedPassword := req.Password
 	comp := m.comp
 	m.mu.Unlock()
 
@@ -50,6 +52,9 @@ func (m *Manager) runCompress(ctx context.Context, id string) {
 	}
 
 	res, err := comp.Compress(ctx, req)
+	if err == nil && usedPassword != "" {
+		m.recordPasswordUse(owner, usedPassword)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

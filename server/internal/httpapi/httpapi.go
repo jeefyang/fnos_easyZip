@@ -116,6 +116,8 @@ func (s *Server) Routes() http.Handler {
 		mux.HandleFunc("GET /api/vault", s.handleVaultList)
 		mux.HandleFunc("POST /api/vault", s.handleVaultCreate)
 		mux.HandleFunc("DELETE /api/vault/{id}", s.handleVaultDelete)
+		mux.HandleFunc("POST /api/vault/delete", s.handleVaultDeleteMany)
+		mux.HandleFunc("POST /api/vault/category", s.handleVaultCategory)
 		mux.HandleFunc("POST /api/vault/import", s.handleVaultImport)
 		mux.HandleFunc("GET /api/vault/export", s.handleVaultExport)
 	}

@@ -40,6 +40,73 @@ func (f *fakeTrier) callCount() int {
 
 func passwordHint(p string) *string { return &p }
 
+type fakeUsage struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeUsage) TouchPassword(uid, password string, at time.Time) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, uid+":"+password)
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeUsage) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func TestExplicitPasswordSuccessRecordsVaultUsage(t *testing.T) {
+	first := "/x/a.7z"
+	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}
+	svc.extract = func(_ context.Context, req extract.Request) (extract.Result, error) {
+		return extract.Result{JobID: req.JobID, Target: filepath.Join(req.DestDir, "out"), Files: 1}, nil
+	}
+	m := newTestManager(t, svc, allowChecker{}, 1)
+	usage := &fakeUsage{}
+	m.SetPasswordUsage(usage)
+	m.Start(context.Background())
+	defer m.Stop()
+
+	res, err := m.Submit(context.Background(), 1000, SubmitRequest{
+		Kind:     "extract",
+		Items:    []Item{{Path: first}},
+		Defaults: Defaults{Password: passwordHint("explicit-pw"), TryVault: func() *bool { v := false; return &v }()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, 1000, res.Jobs[0].ID, StateDone)
+	if usage.count() != 1 || usage.calls[0] != "1000:explicit-pw" {
+		t.Fatalf("usage calls = %+v, want one explicit-pw record", usage.calls)
+	}
+}
+
+func TestTryVaultHitDoesNotDoubleCountUsage(t *testing.T) {
+	first := "/x/a.7z"
+	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}
+	m := newTestManager(t, svc, allowChecker{}, 1)
+	m.SetPasswordTrier(&fakeTrier{fn: func(context.Context, password.Request) (password.Result, error) {
+		return password.Result{Hit: &password.Candidate{ID: "e1", Name: "a", Password: "hit-pw", Source: password.SourceVault}, Tried: 1}, nil
+	}})
+	usage := &fakeUsage{}
+	m.SetPasswordUsage(usage)
+	m.Start(context.Background())
+	defer m.Stop()
+
+	res, err := m.Submit(context.Background(), 1000, SubmitRequest{Kind: "extract", Items: []Item{{Path: first}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, m, 1000, res.Jobs[0].ID, StateDone)
+	// password.Service.Try 已经在命中时记过使用，任务成功时不得再记一次。
+	if usage.count() != 0 {
+		t.Fatalf("usage calls = %+v, want none for probe hit", usage.calls)
+	}
+}
+
 func TestProbeDeniedReadFailsWithoutProbing(t *testing.T) {
 	first := "/x/a.7z"
 	svc := &fakeExtractor{groups: map[string]extract.Group{first: testGroup(first)}}

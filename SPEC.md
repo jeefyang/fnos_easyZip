@@ -557,8 +557,10 @@ SIGKILL、断电、OOM、进程崩溃都走同一张表，区别只在有没有�
 | GET | /api/vault | － | 条目数组，password 为明文 | （#14④㉓） |
 | POST | /api/vault | 条目字段 | 新建；name 冲突时按 §9.4 询问覆盖 | （#14①㉓） |
 | DELETE | /api/vault/{id} | － | 删除 | （#14㉓） |
-| POST | /api/vault/import | JSON / CSV / TXT，≤ 10MB | 导入结果；同名同密码跳过，同名不同密码问覆盖 | （#14⑥㉓㉗） |
-| GET | /api/vault/export | － | 含 tags 与 note 的 JSON，含明文密码 | （#14⑥㉓） |
+| POST | /api/vault/delete | {ids[]} | 批量删除，返回实际删除数 deleted；不存在的 id 忽略 | （密码改进） |
+| POST | /api/vault/category | {ids[], category} | 批量把条目分类改为 category（空值按 default），返回更新数 updated | （密码改进） |
+| POST | /api/vault/import | JSON / CSV / TXT，≤ 10MB | 导入结果 {total, imported, overwritten, skipped, importedIds?, needsCategory?, conflicts?, invalid?}；库内已有密码跳过，同名不同密码问覆盖 | （#14⑥㉓㉗） |
+| GET | /api/vault/export | － | 含全部条目字段（tags、note、时间与使用次数）的 JSON，含明文密码 | （#14⑥㉓） |
 | POST | /api/jobs/password | {jobIds[], password, save, name?} | 批量补密码；save 为真时写库 | （#14㉔） |
 | PATCH | /api/archives/encoding | 内容指纹键 + 所选编码内容指纹键 + encoding | 更新该包的编码记忆 | （#12⑮）（#12⑦） |
 | GET | /api/jobs/{id}/encoding | encoding?（手动指定） | 补救入口 dry-run：前 200 条改名 + 总数；置信度 < 0.7 且非手动时 allowed=false | （#12⑨） |
@@ -581,7 +583,9 @@ SIGKILL、断电、OOM、进程崩溃都走同一张表，区别只在有没有�
 | GET | /api/context | － | 当前 uid、isAdmin、授权目录、版本，供设置页与权限显隐 | （#5）（#17） |
 | GET | /api/diagnostics | － | 诊断包下载，含不脱敏日志 | （#14⑤）（#11） |
 
-密码库条目字段：{id, name, password, tags[], note, createdAt, lastUsedAt, source}；name 在用户内唯一且 ≤ 64 字，接口允许为空并由服务端自动命名；密码非空且不得与已有条目重复；条目上限 500；密码 ≤ 1024 字节；标签最多 20 个、不做层级，未填分类按 `default` 保存（#14①㉗）。
+密码库条目字段：{id, name, password, tags[], note, createdAt, updatedAt, lastUsedAt, useCount, source}；name 在用户内唯一且 ≤ 64 字，接口允许为空并由服务端自动命名；密码非空且不得与已有条目重复；条目上限 500；密码 ≤ 1024 字节；标签最多 20 个、不做层级，未填分类按 `default` 保存（#14①㉗）。`source` 为 `manual` 或 `import`；`lastUsedAt` 与 `useCount` 在试库命中、带密码读取列表/预览、任务成功使用该密码时更新。
+
+导入格式（密码改进）：TXT 每行一个密码，空行与首尾空白跳过；JSON 支持一维字符串数组、`{category, list}` 分组对象（也可为分组数组）或带 name/password/category/tags/note 的条目对象；CSV 表头至少包含 `password`，可选 `category`、`note`、`name`、`tags`（`|` 或 `;` 分隔），空行跳过。未写分类的新条目保存为 `default`，导入结果以 `needsCategory` 为真时前端提示统一选择已有或新建分类（`POST /api/vault/category`）。
 
 编码相关字段（列表与预览共用）：nameRaw、nameDisplay、encodingDetected、confidence、needsFix、encodingManual（#12⑮）。列表与预览按 §9.2 的 /api/archives/entries 与 /api/archives/preview 实现；条目序号是稳定句柄，重启或重新列表后按同一顺序重取，不缓存引擎句柄（#12⑮）。
 
@@ -825,8 +829,10 @@ chips：全部、进行中、已完成、失败；任务卡含进度、速度、
 
 独立 tab，按密码而不是名称组织：
 
-- 顶部搜索（密码、分类、备注）与导入/导出；分类 chips 显示每类数量。
+- 顶部搜索（密码、名称、分类、备注、来源与时间）、导入模板、导入/导出；分类 chips 与来源筛选。
 - 新增表单只需密码，分类与备注可选；密码以明文输入，提交前查重，已在库中则提示所在分类。
+- 列表为完整明细表格：勾选、名称、密码、分类（可切换）、备注、来源、使用次数、上次使用、创建时间、更新时间与操作；表头可点击排序；支持全选当前筛选、按分类全选、批量删除与批量改分类。
+- 导入模板弹窗提供 JSON / CSV / TXT 模板下载；TXT 或未写分类的条目导入成功后弹出分类提示，可选已有分类或新建。
 - 列表逐条明文展示密码，提供复制、删除与分类切换；分类留空或未分类统一显示为 `default`。
 - 密码条目不再要求名称；服务端为空名称自动命名，名称只用于导出与内部唯一性。
 

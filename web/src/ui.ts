@@ -47,6 +47,15 @@ export function fmtWhen(iso: string | null | undefined): string {
     : { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+export function fmtDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()) +
+    " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
+}
+
 export function formatLabel(format: string): string {
   return format.toUpperCase();
 }

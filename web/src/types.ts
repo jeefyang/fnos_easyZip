@@ -139,7 +139,9 @@ export interface VaultEntry {
   tags: string[];
   note: string;
   createdAt: string;
+  updatedAt?: string | null;
   lastUsedAt?: string | null;
+  useCount?: number;
   source: string;
 }
 
@@ -158,8 +160,29 @@ export interface VaultImportResult {
   imported: number;
   overwritten: number;
   skipped: number;
+  importedIds?: string[];
+  needsCategory?: boolean;
   conflicts?: VaultImportConflict[];
   invalid?: VaultImportInvalid[];
+}
+
+export type VaultSortKey =
+  | "name"
+  | "password"
+  | "category"
+  | "note"
+  | "source"
+  | "useCount"
+  | "lastUsedAt"
+  | "createdAt"
+  | "updatedAt";
+
+export interface VaultCategoryPrompt {
+  open: boolean;
+  ids: string[];
+  imported: number;
+  fileName: string;
+  category: string;
 }
 
 export interface VaultExport {
@@ -324,6 +347,12 @@ export interface AppState extends Bootstrap {
   detailJobId: string | null;
   vaultQuery: string;
   vaultCategory: string;
+  vaultSource: string;
+  vaultSortKey: VaultSortKey;
+  vaultSortDir: "asc" | "desc";
+  vaultSelected: string[];
+  vaultTemplatesOpen: boolean;
+  vaultCategoryPrompt: VaultCategoryPrompt;
   toast: string | null;
   apiOffline: boolean;
   submittingExtract: boolean;

@@ -86,6 +86,59 @@ func (s *Server) handleVaultDelete(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: map[string]any{"deleted": true}})
 }
 
+type vaultBatchDeleteRequest struct {
+	IDs []string `json:"ids"`
+}
+
+func (s *Server) handleVaultDeleteMany(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.vaultUID(w, r)
+	if !ok {
+		return
+	}
+	var req vaultBatchDeleteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "请求格式不正确", "检查条目 id 后重试")
+		return
+	}
+	if len(req.IDs) == 0 {
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "缺少条目 id", "至少选择一个条目")
+		return
+	}
+	deleted, err := s.Vault.DeleteMany(uid, req.IDs)
+	if err != nil {
+		s.failVault(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: map[string]any{"deleted": deleted}})
+}
+
+type vaultCategoryRequest struct {
+	IDs      []string `json:"ids"`
+	Category string   `json:"category"`
+}
+
+func (s *Server) handleVaultCategory(w http.ResponseWriter, r *http.Request) {
+	uid, ok := s.vaultUID(w, r)
+	if !ok {
+		return
+	}
+	var req vaultCategoryRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "请求格式不正确", "检查分类字段后重试")
+		return
+	}
+	if len(req.IDs) == 0 {
+		Fail(w, http.StatusBadRequest, string(apperr.CodeInvalidRequest), "缺少条目 id", "至少选择一个条目")
+		return
+	}
+	updated, err := s.Vault.SetCategory(uid, req.IDs, req.Category)
+	if err != nil {
+		s.failVault(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, Envelope{OK: true, Data: map[string]any{"updated": updated}})
+}
+
 func (s *Server) handleVaultImport(w http.ResponseWriter, r *http.Request) {
 	uid, ok := s.vaultUID(w, r)
 	if !ok {

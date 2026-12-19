@@ -242,6 +242,10 @@ func TestAutoOffUsesOnlyExplicit(t *testing.T) {
 	if res.Hit == nil || res.Hit.Source != "explicit" || res.Tried != 1 {
 		t.Fatalf("explicit result = %+v", res)
 	}
+	used, ok, err := v.Get(uid, res.Hit.ID)
+	if err != nil || !ok || used.LastUsedAt == "" || used.UseCount != 1 {
+		t.Fatalf("explicit password matching vault entry should be marked used: %+v ok=%v err=%v", used, ok, err)
+	}
 }
 
 func TestNonPasswordErrorAborts(t *testing.T) {

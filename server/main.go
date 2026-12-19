@@ -109,6 +109,7 @@ func main() {
 	vaultSvc := vault.New(st)
 	jobs := job.NewManager(st, access, extract.New(eng, access), 2)
 	jobs.SetPasswordTrier(password.New(st, vaultSvc, eng))
+	jobs.SetPasswordUsage(vaultSvc)
 	jobs.SetCompressor(compress.New(eng, access))
 
 	srv := &httpapi.Server{

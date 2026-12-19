@@ -121,12 +121,29 @@ func (s *Service) Try(ctx context.Context, req Request) (Result, error) {
 			return res, err
 		}
 		now := time.Now().UTC()
-		if c.ID != "" {
-			if err := s.vault.Touch(req.UID, c.ID, now); err != nil {
-				slog.Warn("try-vault touch", "uid", req.UID, "entry", c.ID, "err", err)
+		entryID := c.ID
+		if entryID == "" {
+			// 显式密码若与库内条目相同，也要记一次使用并补上绑定。
+			if entries, err := s.vault.List(req.UID); err != nil {
+				slog.Warn("try-vault match explicit", "uid", req.UID, "err", err)
+			} else {
+				for _, e := range entries {
+					if e.Password == c.Password {
+						entryID = e.ID
+						break
+					}
+				}
 			}
-			if err := s.store.BindPassword(req.UID, fp, c.ID, now); err != nil {
-				slog.Warn("try-vault bind", "uid", req.UID, "entry", c.ID, "err", err)
+		}
+		if entryID != "" {
+			if err := s.vault.Touch(req.UID, entryID, now); err != nil {
+				slog.Warn("try-vault touch", "uid", req.UID, "entry", entryID, "err", err)
+			}
+			if err := s.store.BindPassword(req.UID, fp, entryID, now); err != nil {
+				slog.Warn("try-vault bind", "uid", req.UID, "entry", entryID, "err", err)
+			}
+			if c.ID == "" {
+				c.ID = entryID
 			}
 		}
 		hit := c

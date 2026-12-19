@@ -122,6 +122,9 @@ type Job struct {
 	// Prepared 表示本次尝试的密码已由试库解析完成（命中或确认未加密）。
 	// 只在内存里有效；重启或用户补密码后重新解析。
 	Prepared bool `json:"-"`
+	// PasswordTouched 表示本次尝试的密码已在试库命中时记录过使用，
+	// 任务成功结束时不再重复累加使用次数。
+	PasswordTouched bool `json:"-"`
 	// ValidatePassword 表示用户补的密码要先验证再占解压槽（SPEC §8.3）。
 	ValidatePassword bool `json:"-"`
 	// PasswordConflict 表示试库命中的密码在整套解压时仍报密码错，可能同时

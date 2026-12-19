@@ -66,6 +66,9 @@ func decodeEntries(key, blob []byte, found bool) ([]Entry, error) {
 		if doc.Entries[i].Tags == nil {
 			doc.Entries[i].Tags = []string{}
 		}
+		if doc.Entries[i].UpdatedAt == "" {
+			doc.Entries[i].UpdatedAt = doc.Entries[i].CreatedAt
+		}
 	}
 	return doc.Entries, nil
 }

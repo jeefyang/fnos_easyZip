@@ -125,8 +125,20 @@ func TestTouchDeleteAndGet(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Get: ok=%v err=%v", ok, err)
 	}
-	if got.LastUsedAt != at.Format(time.RFC3339) {
-		t.Fatalf("LastUsedAt = %q", got.LastUsedAt)
+	if got.LastUsedAt != at.Format(time.RFC3339) || got.UseCount != 1 {
+		t.Fatalf("LastUsedAt = %q UseCount = %d", got.LastUsedAt, got.UseCount)
+	}
+
+	later := at.Add(time.Hour)
+	if err := s.TouchPassword(uid, "pw", later); err != nil {
+		t.Fatalf("TouchPassword: %v", err)
+	}
+	got, _, _ = s.Get(uid, e.ID)
+	if got.LastUsedAt != later.Format(time.RFC3339) || got.UseCount != 2 {
+		t.Fatalf("after TouchPassword: %+v", got)
+	}
+	if err := s.TouchPassword(uid, "not-in-vault", later); err != nil {
+		t.Fatalf("TouchPassword unknown: %v", err)
 	}
 
 	recent, err := s.Recent(uid, 20)
@@ -145,6 +157,10 @@ func TestTouchDeleteAndGet(t *testing.T) {
 	}
 	if err := s.Touch(uid, e.ID, at); err != nil {
 		t.Fatalf("Touch missing entry: %v", err)
+	}
+	// 条目已删除后 Touch 不得改写或截断 vault.json。
+	if entries, err := s.List(uid); err != nil || len(entries) != 0 {
+		t.Fatalf("List after touch missing: %+v err=%v", entries, err)
 	}
 }
 
@@ -274,15 +290,18 @@ func TestExportShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
-	if exp.Version != fileVersion || exp.ExportedAt == "" || len(exp.Entries) != 1 {
+	if exp.Version != exportVersion || exp.ExportedAt == "" || len(exp.Entries) != 1 {
 		t.Fatalf("export = %+v", exp)
+	}
+	if exp.Entries[0].UpdatedAt == "" || exp.Entries[0].Tags[0] != "default" {
+		t.Fatalf("export entry fields = %+v", exp.Entries[0])
 	}
 	blob, err := json.Marshal(exp)
 	if err != nil {
 		t.Fatalf("marshal export: %v", err)
 	}
 	parsed, err := Parse(blob, "json")
-	if err != nil || len(parsed) != 1 || parsed[0].Entry.Password != "pw" {
+	if err != nil || len(parsed) != 1 || parsed[0].Entry.Password != "pw" || parsed[0].Entry.Tags[0] != "default" {
 		t.Fatalf("reparse export: %+v err=%v", parsed, err)
 	}
 }

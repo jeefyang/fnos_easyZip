@@ -1,14 +1,14 @@
 import "./style.css";
 import type {
   AppState, ArchiveEntry, ArchiveItem, FileNode, Job, JobFilter, PickerPurpose, Prefs, Route,
-  ScanPackage, Theme
+  ScanPackage, Theme, VaultSortKey
 } from "./types";
 import {
   addVaultEntry, ApiError, applyEncodingFix, authorizePaths, bootstrap as bootstrapApi, cancelJob, clearFinished,
-  createCompressJob, createExtractJobs, deleteVaultEntry, exportVault, fetchDiagnostics,
+  createCompressJob, createExtractJobs, deleteVaultEntries, deleteVaultEntry, exportVault, fetchDiagnostics,
   fetchEncodingPlan, importVault, listDir, listJobs, loadEntries, loadPreview,
   loadVault, rememberEncoding, reorderJobs, retryDeleteSource, retryJob, saveConcurrency, savePrefs,
-  scanFolder, setMockMode, submitJobPassword
+  scanFolder, setMockMode, setVaultCategory, submitJobPassword
 } from "./api";
 import { pickArchiveFiles, pickFolder, pickSourceFiles } from "./fnos";
 import { findNode } from "./archive";
@@ -16,6 +16,8 @@ import {
   createStore, currentArchive, makeInitialState, routeFromHash, type Store
 } from "./store";
 import { esc, fmtBytes } from "./ui";
+import { entriesOfCategory, filteredVault } from "./views/vault";
+import { vaultTemplates, type VaultTemplateFormat } from "./vaultTemplates";
 import { renderApp } from "./views";
 
 const appEl = document.querySelector<HTMLElement>("#app")!;
@@ -90,12 +92,13 @@ function restoreFocus(snapshot: FocusSnapshot): void {
   for (const el of candidates) {
     if (focusKey(el) !== snapshot.key) continue;
     const field = el as HTMLInputElement;
-    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
+    const stateDriven = STATE_DRIVEN_FIELDS.has(el.dataset.field || "");
+    if (!stateDriven && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
       field.type !== "checkbox" && field.type !== "radio" && field.value !== snapshot.value) {
       field.value = snapshot.value;
     }
     el.focus({ preventScroll: true });
-    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && snapshot.start !== null) {
+    if (!stateDriven && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && snapshot.start !== null) {
       try {
         el.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start);
       } catch {
@@ -117,6 +120,9 @@ function formFieldKey(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEle
   return [form?.dataset.form || "", form?.dataset.id || "", el.name || "", el.id || ""].join("|");
 }
 
+// 由 state 驱动的表单字段（输入即写回 state 再整页渲染），不能再用旧快照覆盖。
+const STATE_DRIVEN_FIELDS = new Set(["vault-category-prompt"]);
+
 // 轮询会整页重建 DOM。没有被 state 接管的小表单（密码库新增、密码弹层等）
 // 必须在重建前后搬运输入值，否则用户输到一半的内容会丢。
 function captureFormFields(): FormFieldSnapshot[] {
@@ -125,6 +131,7 @@ function captureFormFields(): FormFieldSnapshot[] {
     "form[data-form] input, form[data-form] textarea, form[data-form] select"
   ).forEach((el) => {
     if (el instanceof HTMLInputElement && el.type === "file") return;
+    if (STATE_DRIVEN_FIELDS.has(el.dataset.field || "")) return;
     out.push({
       key: formFieldKey(el),
       value: el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") ? "" : el.value,
@@ -139,6 +146,7 @@ function restoreFormFields(snapshots: FormFieldSnapshot[]): void {
   appEl.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
     "form[data-form] input, form[data-form] textarea, form[data-form] select"
   ).forEach((el) => {
+    if (STATE_DRIVEN_FIELDS.has(el.dataset.field || "")) return;
     const snapshot = byKey.get(formFieldKey(el));
     if (!snapshot) return;
     if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
@@ -194,6 +202,7 @@ function navigate(route: Route): void {
   if (window.location.hash !== "#/" + route) window.location.hash = "#/" + route;
   const main = appEl.querySelector<HTMLElement>(".main");
   if (main) main.scrollTop = 0;
+  if (route === "vault") void refreshVault();
 }
 
 function scopeBatch(s: AppState): ArchiveItem[] {
@@ -408,6 +417,8 @@ async function refreshArchive(id: string, keepPreview = false): Promise<void> {
       loading: false,
       error: undefined
     });
+    // 带密码读取成功会在服务端记一次使用，同步刷新密码库的使用记录。
+    if (archive.password) void refreshVault();
     if (selected?.id === id) {
       if (keepPreviewId) {
         store.set({ previewEntryId: keepPreviewId, previewOpen: true, previewLoading: true });
@@ -840,6 +851,29 @@ function updateJob(updated: Job | null): void {
 
 let jobsSeq = 0;
 let jobsFailures = 0;
+let vaultRefreshing = false;
+
+// 密码库的使用记录（lastUsedAt / useCount）会由解压、试库、预览在服务端更新；
+// 进入密码库或停留在密码库页时重新拉取，避免界面一直显示旧的“尚未使用”。
+async function refreshVault(): Promise<void> {
+  if (vaultRefreshing) return;
+  vaultRefreshing = true;
+  try {
+    const vault = await loadVault();
+    const current = store.get();
+    if (JSON.stringify(vault) !== JSON.stringify(current.vault)) {
+      const ids = new Set(vault.map((entry) => entry.id));
+      store.set({
+        vault,
+        vaultSelected: current.vaultSelected.filter((id) => ids.has(id))
+      });
+    }
+  } catch {
+    // 密码库刷新失败保持现有数据，下次轮询或进入页面时再试。
+  } finally {
+    vaultRefreshing = false;
+  }
+}
 
 async function refreshJobs(): Promise<void> {
   if (document.hidden) return;
@@ -859,6 +893,7 @@ async function refreshJobs(): Promise<void> {
     }
     if (s.apiOffline) patch.apiOffline = false;
     if (Object.keys(patch).length) store.set(patch);
+    if (store.get().route === "vault") void refreshVault();
   } catch {
     // 轮询失败保持现有列表；连续三次失败才提示连接中断，避免闪断刷屏。
     jobsFailures += 1;
@@ -1004,28 +1039,63 @@ function downloadText(name: string, text: string, type = "application/json"): vo
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+async function reloadVault(): Promise<void> {
+  const vault = await loadVault();
+  const current = store.get();
+  const ids = new Set(vault.map((entry) => entry.id));
+  store.set({ vault, vaultSelected: current.vaultSelected.filter((id) => ids.has(id)) });
+}
+
+function closeCategoryPrompt(): void {
+  store.set({
+    vaultCategoryPrompt: { open: false, ids: [], imported: 0, fileName: "", category: "" }
+  });
+}
+
+async function applyImportedCategory(raw: string): Promise<void> {
+  const prompt = store.get().vaultCategoryPrompt;
+  if (!prompt.open || !prompt.ids.length) {
+    closeCategoryPrompt();
+    return;
+  }
+  const category = raw.trim() || "default";
+  try {
+    const updated = await setVaultCategory(prompt.ids, category);
+    closeCategoryPrompt();
+    await reloadVault();
+    showToast("已将 " + updated + " 条密码归入分类：" + category);
+  } catch (error) {
+    showToast("设置分类失败：" + errorText(error));
+  }
+}
+
 async function handleVaultImport(file: File): Promise<void> {
   try {
     const first = await importVault(file, false);
     let result = first;
     if (first.conflicts && first.conflicts.length) {
-      if (!window.confirm("有 " + first.conflicts.length + " 个同名条目密码不同，覆盖？")) {
-        const vault = await loadVault();
-        store.set({ vault });
-        showToast("导入完成：新增 " + first.imported + "，跳过 " + first.skipped);
-        return;
+      if (window.confirm("有 " + first.conflicts.length + " 个同名条目密码不同，覆盖？")) {
+        const retried = await importVault(file, true);
+        const importedIds = [...new Set([...(first.importedIds || []), ...(retried.importedIds || [])])];
+        result = {
+          ...retried,
+          imported: first.imported + retried.imported,
+          skipped: Math.max(0, retried.skipped - first.imported),
+          importedIds,
+          needsCategory: Boolean((first.needsCategory || retried.needsCategory) && importedIds.length)
+        };
       }
-      const retried = await importVault(file, true);
-      result = {
-        ...retried,
-        imported: first.imported + retried.imported,
-        skipped: Math.max(0, retried.skipped - first.imported)
-      };
     }
     const vault = await loadVault();
-    store.set({ vault });
+    store.set({ vault, vaultTemplatesOpen: false });
     showToast("导入完成：新增 " + result.imported + "，覆盖 " + result.overwritten +
-      "，跳过 " + result.skipped);
+      "，跳过 " + result.skipped + (result.invalid?.length ? "，无效 " + result.invalid.length : ""));
+    const ids = result.importedIds || [];
+    if (result.needsCategory && ids.length) {
+      store.set({
+        vaultCategoryPrompt: { open: true, ids, imported: ids.length, fileName: file.name, category: "" }
+      });
+    }
   } catch (error) {
     showToast("导入失败：" + errorText(error));
   }
@@ -1152,7 +1222,68 @@ function handleClick(event: Event): void {
       break;
     }
     case "vault-clear-filter":
-      store.set({ vaultQuery: "", vaultCategory: "" });
+      store.set({ vaultQuery: "", vaultCategory: "", vaultSource: "" });
+      break;
+    case "vault-sort": {
+      const key = (target.dataset.key || "createdAt") as VaultSortKey;
+      const s = store.get();
+      if (s.vaultSortKey === key) {
+        store.set({ vaultSortDir: s.vaultSortDir === "asc" ? "desc" : "asc" });
+      } else {
+        const descFirst = key === "useCount" || key === "lastUsedAt" || key === "createdAt" || key === "updatedAt";
+        store.set({ vaultSortKey: key, vaultSortDir: descFirst ? "desc" : "asc" });
+      }
+      break;
+    }
+    case "vault-select-visible": {
+      const s = store.get();
+      const ids = filteredVault(s).map((entry) => entry.id);
+      store.set({ vaultSelected: [...new Set([...s.vaultSelected, ...ids])] });
+      break;
+    }
+    case "vault-clear-selection":
+      store.set({ vaultSelected: [] });
+      break;
+    case "vault-batch-delete": {
+      const s = store.get();
+      const ids = [...new Set(s.vaultSelected)];
+      if (!ids.length) break;
+      if (!window.confirm("从密码库删除选中的 " + ids.length + " 条密码？此操作不可恢复。")) break;
+      void deleteVaultEntries(ids).then(async (deleted) => {
+        const gone = new Set(ids);
+        const current = store.get();
+        store.set({
+          vault: current.vault.filter((entry) => !gone.has(entry.id)),
+          vaultSelected: current.vaultSelected.filter((id) => !gone.has(id))
+        });
+        showToast("已删除 " + deleted + " 条密码");
+        await refreshVault();
+      }).catch((error) => showToast("批量删除失败：" + errorText(error)));
+      break;
+    }
+    case "vault-templates-open":
+      store.set({ vaultTemplatesOpen: true });
+      break;
+    case "vault-templates-close":
+      store.set({ vaultTemplatesOpen: false });
+      break;
+    case "vault-template-download": {
+      const key = (target.dataset.tpl || "json") as VaultTemplateFormat;
+      const tpl = vaultTemplates[key];
+      if (!tpl) break;
+      downloadText(tpl.fileName, tpl.content, tpl.mime + ";charset=utf-8");
+      showToast("已下载 " + tpl.label + " 模板");
+      break;
+    }
+    case "vault-category-pick": {
+      const prompt = store.get().vaultCategoryPrompt;
+      if (!prompt.open) break;
+      store.set({ vaultCategoryPrompt: { ...prompt, category: target.dataset.category || "" } });
+      break;
+    }
+    case "vault-category-skip":
+      closeCategoryPrompt();
+      showToast("已保留默认分类 default");
       break;
     case "try-vault-cat": {
       const category = target.dataset.category || "";
@@ -1297,7 +1428,10 @@ function handleClick(event: Event): void {
       void deleteVaultEntry(id).then((ok) => {
         if (!ok) return;
         const s = store.get();
-        store.set({ vault: s.vault.filter((entry) => entry.id !== id) });
+        store.set({
+          vault: s.vault.filter((entry) => entry.id !== id),
+          vaultSelected: s.vaultSelected.filter((selected) => selected !== id)
+        });
         showToast("已删除密码条目");
       }).catch((error) => showToast("删除失败：" + errorText(error)));
       break;
@@ -1382,15 +1516,67 @@ function handleChange(event: Event): void {
     store.set({ picker: { ...s.picker, selected } });
     return;
   }
+  if (action === "vault-select-row") {
+    const s = store.get();
+    const entryId = input.dataset.id || "";
+    if (!entryId) return;
+    const selected = input.checked
+      ? [...new Set([...s.vaultSelected, entryId])]
+      : s.vaultSelected.filter((id) => id !== entryId);
+    store.set({ vaultSelected: selected });
+    return;
+  }
+  if (action === "vault-select-all") {
+    const s = store.get();
+    const visibleIds = filteredVault(s).map((entry) => entry.id);
+    const selected = new Set(s.vaultSelected);
+    if (input.checked) visibleIds.forEach((id) => selected.add(id));
+    else visibleIds.forEach((id) => selected.delete(id));
+    store.set({ vaultSelected: [...selected] });
+    return;
+  }
+  if (action === "vault-select-category") {
+    const category = input.value;
+    if (!category) return;
+    const s = store.get();
+    const visibleIds = entriesOfCategory(s, category).map((entry) => entry.id);
+    store.set({ vaultSelected: [...new Set([...s.vaultSelected, ...visibleIds])] });
+    showToast("已选中分类「" + category + "」" + visibleIds.length + " 条");
+    return;
+  }
+  if (action === "vault-batch-category") {
+    const category = input.value;
+    if (!category) return;
+    const s = store.get();
+    const ids = [...new Set(s.vaultSelected)];
+    if (!ids.length) return;
+    void setVaultCategory(ids, category).then(async (updated) => {
+      const current = store.get();
+      store.set({
+        vault: current.vault.map((entry) => ids.includes(entry.id)
+          ? { ...entry, tags: [category], updatedAt: new Date().toISOString() }
+          : entry),
+        vaultSelected: []
+      });
+      showToast("已将 " + updated + " 条移到分类：" + category);
+      await refreshVault();
+    }).catch((error) => showToast("修改分类失败：" + errorText(error)));
+    return;
+  }
   if (action === "vault-category") {
     const s = store.get();
     const entry = s.vault.find((item) => item.id === (input.dataset.id || ""));
     if (!entry) return;
     const category = input.value.trim();
-    void addVaultEntry(entry.name, entry.password, [category || "default"], true, entry.note).then((updated) => {
+    void setVaultCategory([entry.id], category || "default").then(async () => {
       const current = store.get();
-      store.set({ vault: current.vault.map((item) => item.id === updated.id ? updated : item) });
+      store.set({
+        vault: current.vault.map((item) => item.id === entry.id
+          ? { ...item, tags: [category || "default"], updatedAt: new Date().toISOString() }
+          : item)
+      });
       showToast(category ? "已移到分类：" + category : "已移到分类：default");
+      await refreshVault();
     }).catch((error) => showToast("修改分类失败：" + errorText(error)));
     return;
   }
@@ -1465,6 +1651,9 @@ function handleChange(event: Event): void {
       showToast("已填入密码" + (category ? "（" + category + "）" : ""));
       break;
     }
+    case "vault-source":
+      store.set({ vaultSource: input.value });
+      break;
     case "dest":
       store.set({ extract: { ...s.extract, dest: input.value } });
       break;
@@ -1600,7 +1789,14 @@ function handleSubmit(event: Event): void {
       } else {
         showToast(saved ? "密码已提交并存入密码库" : "密码已提交，任务重新排队");
       }
+      void refreshVault();
     }).catch((error) => showToast("提交密码失败：" + errorText(error)));
+    return;
+  }
+  if (formKind === "vault-import-category") {
+    const field = form.elements.namedItem("category");
+    const value = field instanceof HTMLInputElement ? field.value : store.get().vaultCategoryPrompt.category;
+    void applyImportedCategory(value);
     return;
   }
   if (formKind === "vault-add") {
@@ -1666,9 +1862,18 @@ async function boot(): Promise<void> {
   appEl.addEventListener("change", handleChange);
   appEl.addEventListener("input", (event) => {
     const input = event.target;
-    if (!(input instanceof HTMLInputElement) || input.dataset.field !== "vault-query") return;
-    const s = store.get();
-    if (s.vaultQuery !== input.value) store.set({ vaultQuery: input.value });
+    if (!(input instanceof HTMLInputElement)) return;
+    if (input.dataset.field === "vault-query") {
+      const s = store.get();
+      if (s.vaultQuery !== input.value) store.set({ vaultQuery: input.value });
+      return;
+    }
+    if (input.dataset.field === "vault-category-prompt") {
+      const s = store.get();
+      if (s.vaultCategoryPrompt.open && s.vaultCategoryPrompt.category !== input.value) {
+        store.set({ vaultCategoryPrompt: { ...s.vaultCategoryPrompt, category: input.value } });
+      }
+    }
   });
   appEl.addEventListener("submit", handleSubmit);
   appEl.addEventListener("dragstart", handleDragStart);
@@ -1683,6 +1888,12 @@ async function boot(): Promise<void> {
     if (target instanceof HTMLInputElement && target.dataset.field === "vault-query") {
       store.set({ vaultQuery: target.value });
     }
+    if (target instanceof HTMLInputElement && target.dataset.field === "vault-category-prompt") {
+      const s = store.get();
+      if (s.vaultCategoryPrompt.open) {
+        store.set({ vaultCategoryPrompt: { ...s.vaultCategoryPrompt, category: target.value } });
+      }
+    }
     if (renderDeferred) {
       renderDeferred = false;
       render();
@@ -1692,7 +1903,10 @@ async function boot(): Promise<void> {
   void refreshJobs();
   window.addEventListener("hashchange", () => {
     const route = routeFromHash();
-    if (route !== store.get().route) store.set({ route });
+    if (route !== store.get().route) {
+      store.set({ route });
+      if (route === "vault") void refreshVault();
+    }
   });
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -1701,6 +1915,10 @@ async function boot(): Promise<void> {
         store.set({ passwordPrompt: { open: false, archiveId: "", message: "", password: "", save: false } });
       } else if (s.encodingPrompt.open) {
         store.set({ encodingPrompt: { ...s.encodingPrompt, open: false, plan: null, error: "" } });
+      } else if (s.vaultCategoryPrompt.open) {
+        closeCategoryPrompt();
+      } else if (s.vaultTemplatesOpen) {
+        store.set({ vaultTemplatesOpen: false });
       } else if (s.picker.open) {
         closePicker();
       } else if (s.previewOpen) {
